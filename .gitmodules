@@ -1,0 +1,21 @@
+[submodule "lsp-api"]
+	path = third_party/lsp-api
+	url = https://github.com/libxposed/api.git
+[submodule "lsp-service"]
+	path = third_party/lsp-service
+	url = https://github.com/libxposed/service.git
+[submodule "dexlab"]
+	path = third_party/dexlab
+	url = https://github.com/thr0ttlin/dexlab_extension.git
+[submodule "dexrunner"]
+	path = third_party/dexrunner
+	url = https://github.com/thr0ttlin/DexRunner.git
+[submodule "lsp-runtime"]
+	path = third_party/lsp-runtime
+	url = https://github.com/JingMatrix/Vector.git
+[submodule "lsp-example"]
+	path = third_party/lsp-example
+	url = https://github.com/libxposed/example.git
+[submodule "lsp-lint"]
+	path = third_party/lsp-lint
+	url = https://github.com/libxposed/lint.git

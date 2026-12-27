@@ -1,0 +1,1 @@
+{"pkg":"lsp-native","sourceRoot":"src/java","javaVersion":"17","androidSdkVersion":"36","buildToolsVersion":"36.0.0","entryClass":"payload.NativeScript","entryMethod":"onStart","namePOC":"LSP API dynamic native fixture","authorPOC":"meowscope","signBundles":false}

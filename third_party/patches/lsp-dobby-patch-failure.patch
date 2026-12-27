@@ -1,0 +1,128 @@
+diff --git a/include/dobby.h b/include/dobby.h
+index 745b798..6e4ce6f 100644
+--- a/include/dobby.h
++++ b/include/dobby.h
+@@ -117,6 +117,10 @@ typedef struct {
+   }                                                                                                                    \
+   fn_ret_t fake_##name(fn_args_t)
+ 
++// A nonzero result after a complete write must remain distinguishable: an installed
++// replacement still needs its backup even when RX restoration failed.
++enum { DOBBY_CODE_PATCH_RESTORE_FAILED = -2 };
++
+ // memory code patch
+ int DobbyCodePatch(void *address, uint8_t *buffer, uint32_t buffer_size);
+ 
+diff --git a/source/Backend/UserMode/ExecMemory/code-patch-tool-posix.cc b/source/Backend/UserMode/ExecMemory/code-patch-tool-posix.cc
+index bfe7361..a6e6508 100644
+--- a/source/Backend/UserMode/ExecMemory/code-patch-tool-posix.cc
++++ b/source/Backend/UserMode/ExecMemory/code-patch-tool-posix.cc
+@@ -9,27 +9,25 @@
+ #if !defined(__APPLE__)
+ PUBLIC int DobbyCodePatch(void *address, uint8_t *buffer, uint32_t buffer_size) {
+ #if defined(__ANDROID__) || defined(__linux__)
+-  int page_size = (int)sysconf(_SC_PAGESIZE);
+-  uintptr_t patch_page = ALIGN_FLOOR(address, page_size);
+-  uintptr_t patch_end_page = ALIGN_FLOOR((uintptr_t)address + buffer_size, page_size);
+-
+-  // change page permission as rwx
+-  mprotect((void *)patch_page, page_size, PROT_READ | PROT_WRITE | PROT_EXEC);
+-  if (patch_page != patch_end_page) {
+-    mprotect((void *)patch_end_page, page_size, PROT_READ | PROT_WRITE | PROT_EXEC);
+-  }
+-
+-  // patch buffer
++  const long page_size = sysconf(_SC_PAGESIZE);
++  const uintptr_t start = (uintptr_t)address;
++  if (!address || !buffer || !buffer_size || page_size <= 0 ||
++      start > UINTPTR_MAX - (buffer_size - 1)) return -1;
++  const uintptr_t patch_page = start & ~(uintptr_t(page_size) - 1);
++  const uintptr_t last_page = (start + buffer_size - 1) & ~(uintptr_t(page_size) - 1);
++  if (last_page > UINTPTR_MAX - uintptr_t(page_size)) return -1;
++  const size_t span = last_page - patch_page + page_size;
++
++  // No write may occur if the complete span was not made writable. A denied mprotect
++  // must return through the installer rather than faulting in memcpy inside the target.
++  if (mprotect((void *)patch_page, span, PROT_READ | PROT_WRITE | PROT_EXEC) != 0)
++    return -1;
+   memcpy(address, buffer, buffer_size);
+-
+-  // restore page permission
+-  mprotect((void *)patch_page, page_size, PROT_READ | PROT_EXEC);
+-  if (patch_page != patch_end_page) {
+-    mprotect((void *)patch_end_page, page_size, PROT_READ | PROT_EXEC);
+-  }
+-
+-  addr_t clear_start_ = (addr_t)address;
+-  ClearCache((void *)clear_start_, (void *)(clear_start_ + buffer_size));
++  ClearCache(address, (void *)(start + buffer_size));
++  // The code has already been published if restoration fails. Keep its trampoline alive
++  // and propagate failure; callers must not free possibly-reachable executable state.
++  if (mprotect((void *)patch_page, span, PROT_READ | PROT_EXEC) != 0)
++    return DOBBY_CODE_PATCH_RESTORE_FAILED;
+ #endif
+   return 0;
+ }
+diff --git a/source/InterceptRouting/InterceptRouting.cpp b/source/InterceptRouting/InterceptRouting.cpp
+index 65ee489..5865c43 100644
+--- a/source/InterceptRouting/InterceptRouting.cpp
++++ b/source/InterceptRouting/InterceptRouting.cpp
+@@ -69,9 +69,11 @@ bool InterceptRouting::GenerateTrampolineBuffer(addr_t src, addr_t dst) {
+ 
+ // active routing, patch origin instructions as trampoline
+ void InterceptRouting::Active() {
++  if (!RelocationReady()) return;
+   auto ret = DobbyCodePatch((void *)entry_->patched_addr, trampoline_buffer_->GetBuffer(),
+                             trampoline_buffer_->GetBufferSize());
+-  if (ret == -1) {
++  activation_status_ = ret;
++  if (ret != 0) {
+     ERROR_LOG("[intercept routing] active failed");
+     return;
+   }
+diff --git a/source/InterceptRouting/InterceptRouting.h b/source/InterceptRouting/InterceptRouting.h
+index e21ca32..76e5838 100644
+--- a/source/InterceptRouting/InterceptRouting.h
++++ b/source/InterceptRouting/InterceptRouting.h
+@@ -28,6 +28,9 @@ public:
+ 
+   InterceptEntry *GetInterceptEntry();
+ 
++  bool RelocationReady() const { return relocated_ && relocated_->size && trampoline_buffer_; }
++  int ActivationStatus() const { return activation_status_; }
++
+   void SetTrampolineBuffer(CodeBufferBase *buffer) {
+     trampoline_buffer_ = buffer;
+   }
+@@ -50,6 +53,7 @@ protected:
+   bool GenerateTrampolineBuffer(addr_t src, addr_t dst);
+ 
+ protected:
++  int activation_status_ = -1;
+   InterceptEntry *entry_;
+ 
+   CodeMemBlock *origin_;
+diff --git a/source/InterceptRouting/Routing/FunctionInlineHook/FunctionInlineHook.cc b/source/InterceptRouting/Routing/FunctionInlineHook/FunctionInlineHook.cc
+index 8694f01..b877833 100644
+--- a/source/InterceptRouting/Routing/FunctionInlineHook/FunctionInlineHook.cc
++++ b/source/InterceptRouting/Routing/FunctionInlineHook/FunctionInlineHook.cc
+@@ -35,6 +35,12 @@ PUBLIC int DobbyHook(void *address, dobby_dummy_func_t replace_func, dobby_dummy
+   auto *routing = new FunctionInlineHookRouting(entry, replace_func);
+   routing->Prepare();
+   routing->DispatchRouting();
++  if (!routing->RelocationReady()) {
++    // No patch was published. Do not expose an uninitialized backup address.
++    if (origin_func) *origin_func = nullptr;
++    Interceptor::SharedInstance()->add(entry);
++    return -1;
++  }
+ 
+   // set origin func entry with as relocated instructions
+   if (origin_func) {
+@@ -48,5 +54,5 @@ PUBLIC int DobbyHook(void *address, dobby_dummy_func_t replace_func, dobby_dummy
+ 
+   Interceptor::SharedInstance()->add(entry);
+ 
+-  return 0;
++  return routing->ActivationStatus();
+ }

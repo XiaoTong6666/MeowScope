@@ -1,0 +1,282 @@
+package io.github.xiaotong6666.meowscope.module;
+
+import android.util.Log;
+import io.github.libxposed.api.XposedModule;
+import io.github.xiaotong6666.meowscope.lookup.*;
+import io.github.xiaotong6666.meowscope.protocol.StartupProfile;
+import io.github.xiaotong6666.meowscope.runtime.*;
+import io.github.xiaotong6666.meowscope.scriptapi.ScriptTarget;
+import java.util.*;
+
+public final class MeowScopeModule extends XposedModule {
+    private String processName;
+    private final ModuleTestHooks testHooks = new ModuleTestHooks(this);
+    private TargetEndpoint endpoint;
+    private boolean bootstrap;
+    private HookHandle bootstrapHook;
+    private volatile boolean retiring;
+    private volatile boolean coldStart;
+    private ProcessRuntime runtime;
+    private List<StartupProfile> startupProfiles;
+    private android.os.IBinder debugProcessService;
+    private android.os.Bundle debugIdentity;
+    private final LspLifecycleDispatcher lifecycle = new LspLifecycleDispatcher();
+
+    @Override
+    public void onModuleLoaded(ModuleLoadedParam param) {
+        processName = param.getProcessName();
+        int appId = android.os.Process.myUid() % 100000;
+        if (appId >= 90000) {
+            try {
+                debugProcessService = LspDebugProcess.from(param);
+                debugIdentity = LspDebugProcess.request(debugProcessService, "identity", null);
+                if (debugIdentity == null
+                        || debugIdentity.getInt("uid") != android.os.Process.myUid()
+                        || debugIdentity.getInt("pid") != android.os.Process.myPid()
+                        || !processName.equals(debugIdentity.getString("process")))
+                    throw new SecurityException("Unverified isolated identity");
+            } catch (Exception failure) {
+                throw new IllegalStateException("LSP isolated identity unavailable", failure);
+            }
+        }
+        coldStart = true;
+        lifecycle.onModuleLoaded(param);
+    }
+
+    private synchronized List<StartupProfile> startupProfiles() {
+        if (startupProfiles == null) {
+            try {
+                startupProfiles = StartupProfile.decode(
+                        getRemotePreferences(StartupProfile.GROUP).getString(StartupProfile.KEY, ""));
+            } catch (Throwable failure) {
+                startupProfiles = Collections.emptyList();
+                log(
+                        Log.ERROR,
+                        "meowscope-startup",
+                        "Startup configuration unavailable: "
+                                + failure.getClass().getName());
+            }
+        }
+        return startupProfiles;
+    }
+
+    private synchronized ProcessRuntime prepare(PackageLoadedParam param, ClassLoader loader) throws Exception {
+        if (retiring) throw new IllegalStateException("Framework generation is retiring");
+        if (debugIdentity != null && !param.getPackageName().equals(debugIdentity.getString("package")))
+            throw new SecurityException("Loaded package differs from the AMS owner");
+        if (runtime == null) {
+            List<String> paths = new ArrayList<>();
+            paths.add(param.getApplicationInfo().sourceDir);
+            if (param.getApplicationInfo().splitSourceDirs != null)
+                Collections.addAll(paths, param.getApplicationInfo().splitSourceDirs);
+            runtime = new ProcessRuntime(
+                    new ScriptTarget(
+                            param.getPackageName(),
+                            processName,
+                            loader,
+                            paths,
+                            debugIdentity == null ? "app" : debugIdentity.getString("role")),
+                    this,
+                    param.getApplicationInfo().dataDir,
+                    lifecycle);
+        }
+        if (!bootstrap) {
+            bootstrapHook = hook(android.app.Application.class.getDeclaredMethod(
+                            "attach", android.content.Context.class))
+                    .setId("meowscope:control-bootstrap")
+                    .intercept(chain -> {
+                        Object result = chain.proceed();
+                        try (RuntimeScope.Internal ignored = RuntimeScope.internal()) {
+                            ProcessRuntime process = runtime;
+                            process.resources.applicationReady(chain.getThisObject());
+                            synchronized (MeowScopeModule.this) {
+                                if (!retiring && endpoint == null) {
+                                    endpoint = new TargetEndpoint(
+                                            (android.content.Context)
+                                                    chain.getArgs().get(0),
+                                            process,
+                                            this,
+                                            debugProcessService,
+                                            debugIdentity);
+                                    testHooks.onEndpoint(param.getPackageName(), loader, endpoint);
+                                }
+                            }
+                        } catch (Throwable failure) {
+                            log(
+                                    Log.ERROR,
+                                    "meowscope-control",
+                                    "Endpoint setup failed: "
+                                            + failure.getClass().getName());
+                        }
+                        return result;
+                    });
+            bootstrap = true;
+        }
+        return runtime;
+    }
+
+    @Override
+    @android.annotation.TargetApi(29)
+    public void onPackageLoaded(PackageLoadedParam param) {
+        if (retiring) return;
+        try {
+            if (coldStart) startPackageLoaded(param);
+        } finally {
+            lifecycle.onPackageLoaded(param);
+        }
+    }
+
+    @android.annotation.TargetApi(29)
+    private void startPackageLoaded(PackageLoadedParam param) {
+        if (!param.isFirstPackage() || param.getPackageName().equals("io.github.xiaotong6666.meowscope")) return;
+        List<StartupProfile> profiles = startupProfiles();
+        if (profiles.stream()
+                .noneMatch(p -> p.matches(param.getPackageName(), processName)
+                        && p.stage == StartupProfile.Stage.PACKAGE_LOADED)) return;
+        try {
+            prepare(param, param.getDefaultClassLoader()).startProfiles(profiles, StartupProfile.Stage.PACKAGE_LOADED);
+        } catch (Throwable failure) {
+            log(
+                    Log.ERROR,
+                    "meowscope-startup",
+                    "Early bootstrap failed: " + failure.getClass().getName());
+        }
+    }
+
+    @Override
+    public void onPackageReady(PackageReadyParam param) {
+        if (retiring) return;
+        try {
+            if (coldStart) startPackageReady(param);
+        } finally {
+            lifecycle.onPackageReady(param);
+        }
+    }
+
+    @Override
+    public void onSystemServerStarting(SystemServerStartingParam param) {
+        lifecycle.onSystemServerStarting(param);
+    }
+
+    @Override
+    public boolean onHotReloading(HotReloadingParam param) {
+        // Native v2 and the optional process broker cannot unregister all old callbacks.
+        if (retiring || debugIdentity != null || testHooks.active()) return false;
+        ProcessRuntime process = runtime;
+        android.app.Application application = process == null
+                ? null
+                : process.resources.application() instanceof android.app.Application app ? app : null;
+        if (process != null
+                && (application == null
+                        || endpoint == null
+                        || !process.finalLoaderMatches
+                        || process.target.classLoader() != application.getClassLoader())) return false;
+        if (!io.github.xiaotong6666.meowscope.nativebridge.LspNativeHost.prepareJavaReload()) return false;
+        if (!DexKitNativeLoader.prepareJavaReload()) {
+            io.github.xiaotong6666.meowscope.nativebridge.LspNativeHost.cancelJavaReload();
+            return false;
+        }
+        try {
+            ProcessRuntime.ReloadPlan plan = process == null ? null : process.prepareReload(param);
+            if (process != null && plan == null) return false;
+            Object[] state = new Object[] {
+                2,
+                application,
+                plan == null ? new Object[0] : plan.artifacts,
+                plan == null ? new Object[0] : plan.states,
+                lifecycle.snapshotHistory()
+            };
+            LspReloadState.validate(state, getClass().getClassLoader());
+            param.setSavedInstanceState(state);
+            retiring = true;
+            if (bootstrapHook != null) {
+                bootstrapHook.unhook();
+                bootstrapHook = null;
+            }
+            lifecycle.close();
+            if (process != null) {
+                long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+                if (!endpoint.retireForReload(application, 10000)
+                        || !process.awaitQuiescent(
+                                plan,
+                                Math.max(
+                                        0,
+                                        java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(
+                                                deadline - System.nanoTime()))))
+                    throw new IllegalStateException("HOT_RELOAD_DRAIN_INCOMPLETE: restart target");
+            }
+            if (process != null) {
+                Object[][] handoff = process.commitReload(plan);
+                state[2] = handoff[0];
+                state[3] = handoff[1];
+                LspReloadState.validate(state, getClass().getClassLoader());
+                param.setSavedInstanceState(state);
+            }
+            endpoint = null;
+            runtime = null;
+            startupProfiles = null;
+            return true;
+        } catch (RuntimeException | Error failure) {
+            throw failure;
+        } catch (Throwable failure) {
+            throw new IllegalStateException("Framework retirement failed", failure);
+        } finally {
+            if (!retiring) {
+                if (process != null) process.cancelReload();
+                DexKitNativeLoader.cancelJavaReload();
+                io.github.xiaotong6666.meowscope.nativebridge.LspNativeHost.cancelJavaReload();
+            }
+        }
+    }
+
+    @Override
+    public void onHotReloaded(HotReloadedParam param) {
+        processName = param.getProcessName();
+        if (!(param.getSavedInstanceState() instanceof Object[] state)
+                || state.length != 5
+                || !Integer.valueOf(2).equals(state[0]))
+            throw new IllegalStateException("Missing meowscope reload handoff");
+        Object[] artifacts = (Object[]) state[2], states = (Object[]) state[3];
+        lifecycle.restoreHistory((Object[]) state[4]);
+        if (state[1] == null) {
+            param.getOldHookHandles().forEach(HookHandle::unhook);
+            return;
+        }
+        android.app.Application application = (android.app.Application) state[1];
+        var info = application.getApplicationInfo();
+        List<String> sources = new ArrayList<>();
+        sources.add(info.sourceDir);
+        if (info.splitSourceDirs != null) Collections.addAll(sources, info.splitSourceDirs);
+        runtime = new ProcessRuntime(
+                new ScriptTarget(application.getPackageName(), processName, application.getClassLoader(), sources),
+                this,
+                info.dataDir,
+                lifecycle);
+        runtime.resources.applicationReady(application);
+        bootstrap = true; // Application.attach already happened; framework does not replay startup.
+        endpoint = new TargetEndpoint(application, runtime, this, null, null);
+        try {
+            runtime.restoreReload(artifacts, states, param);
+            if (artifacts.length == 0) param.getOldHookHandles().forEach(HookHandle::unhook);
+        } catch (Exception failure) {
+            throw new IllegalStateException("Framework generation changed but script restoration failed", failure);
+        }
+    }
+
+    private void startPackageReady(PackageReadyParam param) {
+        if (!param.isFirstPackage() || param.getPackageName().equals("io.github.xiaotong6666.meowscope")) return;
+        try {
+            ProcessRuntime process = prepare(param, param.getClassLoader());
+            if (process.target.classLoader() != param.getClassLoader()) {
+                process.finalLoaderMatches = false;
+                process.report("STARTUP_STAGE_REJECTED FINAL_LOADER_MISMATCH");
+            } else process.startProfiles(startupProfiles(), StartupProfile.Stage.PACKAGE_READY);
+        } catch (Throwable error) {
+            log(
+                    Log.ERROR,
+                    "meowscope-control",
+                    "Bootstrap failed: " + error.getClass().getName());
+        }
+        testHooks.onPackageReady(param, processName);
+    }
+}

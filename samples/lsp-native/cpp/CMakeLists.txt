@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(meowscope_lsp_fixture LANGUAGES CXX)
+add_library(meowscope_lsp_fixture SHARED module.cpp)
+target_include_directories(meowscope_lsp_fixture PRIVATE ${MEOWSCOPE_ROOT}/script-native/src/main/cpp)
+target_compile_features(meowscope_lsp_fixture PRIVATE cxx_std_17)
+target_compile_options(meowscope_lsp_fixture PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)
+target_link_options(meowscope_lsp_fixture PRIVATE -Wl,-z,max-page-size=16384 -Wl,-z,nodelete)
+target_link_libraries(meowscope_lsp_fixture PRIVATE dl)

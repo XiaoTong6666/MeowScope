@@ -1,0 +1,3 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application><provider android:name=".DeploymentProbeProvider" android:authorities="io.github.xiaotong6666.meowscope.testtarget.deployment" android:exported="true" /></application>
+</manifest>

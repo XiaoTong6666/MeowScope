@@ -1,0 +1,13 @@
+{
+  "kotlinVersion": "2.5.0",
+  "r8Version": "9.6.3",
+  "upstreamCommit": "9e595e8c8769c928d75875e38cf9daa27f10105e",
+  "compilerSha256": "16f389272d6bfd2a02dde9b2f5b99048de8a55ffa03877accb45ec46fba15b81",
+  "sourcesSha256": "167b2405282d11d4d10b2f5f4af6f9e29228330ffa8e551cd483b55c4d892b2a",
+  "troveSha256": "c5fd725bffab51846bf3c77db1383c60aaaebfe1b7fe2f00d23fe1b7df0a439d",
+  "tokenCount": 124,
+  "patches": [
+    "android-metrics.patch",
+    "android-token-map.patch"
+  ]
+}

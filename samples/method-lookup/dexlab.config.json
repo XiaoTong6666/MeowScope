@@ -1,0 +1,6 @@
+{
+  "pkg": "method-lookup", "sourceRoot": "src/java", "javaVersion": "17",
+  "androidSdkVersion": "36", "buildToolsVersion": "36.0.0",
+  "entryClass": "payload.LookupScript", "entryMethod": "onStart",
+  "namePOC": "meowscope LOOKUP lookup fixture", "authorPOC": "meowscope", "signBundles": false
+}

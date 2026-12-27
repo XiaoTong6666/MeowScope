@@ -1,0 +1,6 @@
+{
+  "pkg": "deployment-hook", "sourceRoot": "src/java", "javaVersion": "17",
+  "androidSdkVersion": "36", "buildToolsVersion": "36.0.0",
+  "entryClass": "payload.ControlScript", "entryMethod": "onStart",
+  "namePOC": "meowscope DEPLOYMENT IPC fixture", "authorPOC": "meowscope", "signBundles": false
+}

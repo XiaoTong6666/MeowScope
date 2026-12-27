@@ -1,0 +1,5 @@
+Source: https://github.com/thr0ttlin/DexRunner
+Commit: 67f056f57ef123d4bdc44c0246798476f8f9b0c1 (pinned Git submodule).
+BundleMeta.java and BundleSigner.java generated from upstream under Apache-2.0.
+Changes: package namespace and size-limit constant owner only. Original source had no file copyright header.
+Adapter: script-bundle/build.gradle.kts; generated files stay under script-bundle/build/.

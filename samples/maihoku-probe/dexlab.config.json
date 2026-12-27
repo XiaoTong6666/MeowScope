@@ -1,0 +1,6 @@
+{
+  "pkg": "maihoku-probe", "sourceRoot": "src/java", "javaVersion": "17",
+  "androidSdkVersion": "36", "buildToolsVersion": "36.0.0",
+  "entryClass": "payload.MaiHokuProbe", "entryMethod": "onStart",
+  "namePOC": "meowscope Java/JNI observation profile", "authorPOC": "meowscope", "signBundles": false
+}

@@ -1,0 +1,882 @@
+diff --git a/daemon/src/main/kotlin/org/matrix/vector/daemon/VectorService.kt b/daemon/src/main/kotlin/org/matrix/vector/daemon/VectorService.kt
+index aa22bc6a..d62d100a 100644
+--- a/daemon/src/main/kotlin/org/matrix/vector/daemon/VectorService.kt
++++ b/daemon/src/main/kotlin/org/matrix/vector/daemon/VectorService.kt
+@@ -23,6 +23,7 @@ import org.matrix.vector.daemon.data.ModuleDatabase
+ import org.matrix.vector.daemon.data.PreferenceStore
+ import org.matrix.vector.daemon.data.ProcessScope
+ import org.matrix.vector.daemon.ipc.FrameworkService
++import org.matrix.vector.daemon.ipc.DebugProcessBroker
+ import org.matrix.vector.daemon.ipc.ManagerService
+ import org.matrix.vector.daemon.ipc.ModuleAppService
+ import org.matrix.vector.daemon.system.*
+@@ -91,6 +92,23 @@ object VectorService : IVectorDaemon.Stub() {
+ 
+   override fun preStartManager() = ManagerService.preStartManager()
+ 
++  override fun attachDebugProcess(identity: Bundle, processLifeToken: IBinder): IFrameworkService? {
++    if (Binder.getCallingUid() != 1000) return null
++    val caller = Binder.getCallingPid()
++    val domain = runCatching { java.io.File("/proc/$caller/attr/current").readText().split(':')[2] }.getOrNull()
++    if (domain != "system_server") return null
++    val trusted = DebugProcessBroker.verifyCreation(identity) ?: return null
++    val uid = trusted.getInt("uid")
++    val pid = trusted.getInt("pid")
++    if (FrameworkService.hasRegister(uid, pid)) return null
++    if (DebugProcessBroker.modules(trusted).isEmpty()) {
++      Log.d("LspDebugProcess", "No opted-in module for ${trusted.getString("package")} owner=${trusted.getInt("ownerUid")}")
++      return null
++    }
++    return if (FrameworkService.registerHeartBeat(uid, pid, trusted.getString("process")!!,
++        processLifeToken, trusted)) FrameworkService else null
++  }
++
+   private fun createReceiver() =
+       object : IIntentReceiver.Stub() {
+         override fun performReceive(
+diff --git a/daemon/src/main/kotlin/org/matrix/vector/daemon/data/ConfigCache.kt b/daemon/src/main/kotlin/org/matrix/vector/daemon/data/ConfigCache.kt
+index b79aa118..a3ddfa9e 100644
+--- a/daemon/src/main/kotlin/org/matrix/vector/daemon/data/ConfigCache.kt
++++ b/daemon/src/main/kotlin/org/matrix/vector/daemon/data/ConfigCache.kt
+@@ -331,6 +331,7 @@ object ConfigCache {
+       }
+ 
+       val newScopes = mutableMapOf<ProcessScope, MutableList<LoadedModule>>()
++      val debugPackages = mutableMapOf<Pair<String, Int>, MutableList<LoadedModule>>()
+ 
+       // A module can reach the same process by more than one route: self rows in two users each
+       // propagate into the other's, and the scope derived below can name a process a row named as
+@@ -370,6 +371,8 @@ object ConfigCache {
+         val pkgInfo = packageManager?.getPackageInfoWithComponents(appPkg, MATCH_ALL_FLAGS, userId)
+         if (pkgInfo?.applicationInfo == null) return@forEach
+ 
++        debugPackages.getOrPut(appPkg to pkgInfo.applicationInfo!!.uid) { mutableListOf() }
++            .add(module)
+         val processNames = pkgInfo.fetchProcesses()
+         if (processNames.isEmpty()) return@forEach
+ 
+@@ -428,7 +431,8 @@ object ConfigCache {
+       // `oldState` is still the right thing to *read* from above: reusing an already-parsed module
+       // is a decision about what was loaded when the rebuild started.
+       synchronized(this) {
+-        state = state.copy(modules = newModules, scopes = newScopes, unloadable = unloadable)
++        state = state.copy(modules = newModules, scopes = newScopes, debugPackages = debugPackages,
++            unloadable = unloadable)
+         // Swapped here rather than sixty lines earlier, so that the claims and the modules they
+         // belong to become visible together. Between the two assignments a reader could see the new
+         // static scopes against the old module set.
+@@ -468,6 +472,11 @@ object ConfigCache {
+   fun getModuleByUid(uid: Int): LoadedModule? =
+       state.modules.values.firstOrNull { it.appId == uid % PER_USER_RANGE }
+ 
++  fun getDebugModules(packageName: String, ownerUid: Int): List<LoadedModule> {
++    ensureCacheReady()
++    return state.debugPackages[packageName to ownerUid].orEmpty().filter { !it.code.legacy }
++  }
++
+   /**
+    * A module's device-protected data directory, found by looking rather than by assuming user 0.
+    *
+diff --git a/daemon/src/main/kotlin/org/matrix/vector/daemon/data/DaemonState.kt b/daemon/src/main/kotlin/org/matrix/vector/daemon/data/DaemonState.kt
+index fe4a4e5e..47da21be 100644
+--- a/daemon/src/main/kotlin/org/matrix/vector/daemon/data/DaemonState.kt
++++ b/daemon/src/main/kotlin/org/matrix/vector/daemon/data/DaemonState.kt
+@@ -19,6 +19,7 @@ data class DaemonState(
+     val miscPath: Path? = null,
+     val modules: Map<String, LoadedModule> = emptyMap(),
+     val scopes: Map<ProcessScope, List<LoadedModule>> = emptyMap(),
++    val debugPackages: Map<Pair<String, Int>, List<LoadedModule>> = emptyMap(),
+     /**
+      * Modules the user enabled that the framework could not load, and why.
+      *
+diff --git a/daemon/src/main/kotlin/org/matrix/vector/daemon/ipc/FrameworkService.kt b/daemon/src/main/kotlin/org/matrix/vector/daemon/ipc/FrameworkService.kt
+index 44ed1c65..c4f86bf1 100644
+--- a/daemon/src/main/kotlin/org/matrix/vector/daemon/ipc/FrameworkService.kt
++++ b/daemon/src/main/kotlin/org/matrix/vector/daemon/ipc/FrameworkService.kt
+@@ -1,6 +1,7 @@
+ package org.matrix.vector.daemon.ipc
+ 
+ import android.os.IBinder
++import android.os.Bundle
+ import android.os.Parcel
+ import android.os.ParcelFileDescriptor
+ import android.os.Process
+@@ -64,20 +65,29 @@ object FrameworkService : IFrameworkService.Stub() {
+   // Ids are framework-assigned and never reused, as HookedProcess.targetId requires.
+   private val nextHotReloadTargetId = AtomicLong(1)
+ 
+-  private class ProcessInfo(val key: ProcessKey, val processName: String, val heartBeat: IBinder) :
++  private class ProcessInfo(val key: ProcessKey, val processName: String, val heartBeat: IBinder,
++      val debugIdentity: Bundle? = null) :
+       IBinder.DeathRecipient {
+     val targetIds = ConcurrentHashMap<String, Long>()
+ 
+     @Volatile var hotReloadBinder: IProcessChannel? = null
+ 
+     init {
+-      heartBeat.linkToDeath(this, 0)
+-      processes[key] = this
++      if (processes.putIfAbsent(key, this) != null) throw RemoteException("Already registered")
++      try {
++        heartBeat.linkToDeath(this, 0)
++        if (!heartBeat.isBinderAlive) throw RemoteException("Process died during registration")
++      } catch (failure: Throwable) {
++        processes.remove(key, this)
++        runCatching { heartBeat.unlinkToDeath(this, 0) }
++        throw failure
++      }
+     }
+ 
+     override fun binderDied() {
+       heartBeat.unlinkToDeath(this, 0)
+-      processes.remove(key)
++      processes.remove(key, this)
++      debugIdentity?.getString("creation")?.let { DebugProcessBroker.forget(key.uid, key.pid, it) }
+       targetIds.values.forEach { hotReloadTargets.remove(it) }
+     }
+   }
+@@ -245,9 +255,10 @@ object FrameworkService : IFrameworkService.Stub() {
+     return super.onTransact(code, data, reply, flags)
+   }
+ 
+-  fun registerHeartBeat(uid: Int, pid: Int, processName: String, heartBeat: IBinder): Boolean {
++  fun registerHeartBeat(uid: Int, pid: Int, processName: String, heartBeat: IBinder,
++      debugIdentity: Bundle? = null): Boolean {
+     return runCatching {
+-          ProcessInfo(ProcessKey(uid, pid), processName, heartBeat)
++          ProcessInfo(ProcessKey(uid, pid), processName, heartBeat, debugIdentity?.let { Bundle(it) })
+           true
+         }
+         .getOrDefault(false)
+@@ -255,6 +266,12 @@ object FrameworkService : IFrameworkService.Stub() {
+ 
+   fun hasRegister(uid: Int, pid: Int): Boolean = processes.containsKey(ProcessKey(uid, pid))
+ 
++  fun debugIdentity(uid: Int, pid: Int, module: String? = null): Bundle? {
++    val info = processes[ProcessKey(uid, pid)] ?: return null
++    if (module != null && !info.targetIds.containsKey(module)) return null
++    return info.debugIdentity?.let { Bundle(it) }
++  }
++
+   private fun ensureRegistered(): ProcessInfo {
+     val key = ProcessKey(getCallingUid(), getCallingPid())
+     val info = processes[key]
+@@ -267,6 +284,7 @@ object FrameworkService : IFrameworkService.Stub() {
+ 
+   private fun getAllModules(): List<LoadedModule> {
+     val info = ensureRegistered()
++    info.debugIdentity?.let { return DebugProcessBroker.modules(it) }
+     if (info.key.uid == Process.SYSTEM_UID && info.processName == "system") {
+       return ConfigCache.getModulesForSystemServer()
+     }
+diff --git a/daemon/src/main/kotlin/org/matrix/vector/daemon/ipc/InjectedModuleService.kt b/daemon/src/main/kotlin/org/matrix/vector/daemon/ipc/InjectedModuleService.kt
+index e5436c59..12eb0ca3 100644
+--- a/daemon/src/main/kotlin/org/matrix/vector/daemon/ipc/InjectedModuleService.kt
++++ b/daemon/src/main/kotlin/org/matrix/vector/daemon/ipc/InjectedModuleService.kt
+@@ -3,6 +3,7 @@ package org.matrix.vector.daemon.ipc
+ import android.os.Binder
+ import android.os.Bundle
+ import android.os.ParcelFileDescriptor
++import android.os.Parcel
+ import android.os.RemoteException
+ import android.util.Log
+ import io.github.libxposed.service.IXposedService
+@@ -26,6 +27,14 @@ private const val TAG = "VectorInjectedModuleService"
+  */
+ class InjectedModuleService(private val packageName: String) : IModuleService.Stub() {
+ 
++  override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
++    if (code == DebugProcessBroker.TRANSACTION)
++      return DebugProcessBroker.transact(data, reply, flags) { operation, input ->
++        DebugProcessBroker.target(packageName, operation, input)
++      }
++    return super.onTransact(code, data, reply, flags)
++  }
++
+   // Tracks active RemotePreferenceCallbacks linked by config group. Preferences are stored per
+   // Android user, so a registration is only interested in updates made by its own user.
+   private data class Subscriber(val userId: Int, val callback: IRemotePreferenceCallback)
+diff --git a/daemon/src/main/kotlin/org/matrix/vector/daemon/ipc/ModuleAppService.kt b/daemon/src/main/kotlin/org/matrix/vector/daemon/ipc/ModuleAppService.kt
+index 592c5d59..598a0dcc 100644
+--- a/daemon/src/main/kotlin/org/matrix/vector/daemon/ipc/ModuleAppService.kt
++++ b/daemon/src/main/kotlin/org/matrix/vector/daemon/ipc/ModuleAppService.kt
+@@ -48,6 +48,16 @@ private const val TAG = "VectorModuleAppService"
+  */
+ class ModuleAppService(private val loadedModule: LoadedModule) : IXposedService.Stub() {
+ 
++  override fun onTransact(code: Int, data: android.os.Parcel, reply: android.os.Parcel?, flags: Int): Boolean {
++    if (code == DebugProcessBroker.TRANSACTION) {
++      val user = ensureModule()
++      return DebugProcessBroker.transact(data, reply, flags) { operation, input ->
++        DebugProcessBroker.controller(loadedModule.packageName, user, operation, input)
++      }
++    }
++    return super.onTransact(code, data, reply, flags)
++  }
++
+   companion object {
+     // Per-target serialization lives on the target itself; this only keeps one slow target from
+     // delaying another.
+diff --git a/native/include/core/native_api.h b/native/include/core/native_api.h
+index 1a97e82d..d4c4b77f 100644
+--- a/native/include/core/native_api.h
++++ b/native/include/core/native_api.h
+@@ -128,6 +128,19 @@ inline int HookInline(void *original, void *replace, void **backup) {
+                      reinterpret_cast<dobby_dummy_func_t *>(backup));
+ }
+ 
++// LSPlant's callback can express only backup-or-null. After a published patch, it
++// must keep the backup even when the installer reports a protection restoration error.
++// Native API v2 callers still receive the exact status from HookInline above.
++inline void *HookInlineBackup(void *original, void *replace) {
++    void *backup = nullptr;
++    const int status = HookInline(original, replace, &backup);
++    if (status == DOBBY_CODE_PATCH_RESTORE_FAILED) {
++        LOGW("Inline patch was published but RX restoration failed; preserving backup for {}", original);
++        return backup;
++    }
++    return status == 0 ? backup : nullptr;
++}
++
+ /**
+  * @brief A wrapper around DobbyDestroy.
+  */
+diff --git a/native/src/core/native_api.cpp b/native/src/core/native_api.cpp
+index 308b5a5e..175f96e1 100644
+--- a/native/src/core/native_api.cpp
++++ b/native/src/core/native_api.cpp
+@@ -1,6 +1,7 @@
+ #include "core/native_api.h"
+ 
+ #include <sys/mman.h>
++#include <link.h>
+ 
+ #include <algorithm>
+ #include <functional>
+@@ -128,8 +129,7 @@ void RegisterNativeLib(const std::string &library_name) {
+         return InstallNativeAPI(lsplant::InitInfo{
+             .inline_hooker =
+                 [](void *target, void *replacement) {
+-                    void *backup = nullptr;
+-                    return HookInline(target, replacement, &backup) == 0 ? backup : nullptr;
++                    return HookInlineBackup(target, replacement);
+                 },
+             .art_symbol_resolver =
+                 [](auto symbol) { return ElfSymbolCache::GetLinker()->getSymbAddress(symbol); },
+@@ -185,6 +185,14 @@ inline static auto do_dlopen_hook =
+                 break;
+             }
+             auto native_init = reinterpret_cast<NativeInit>(init_sym);
++            // Optional, versioned extension. Old Native API v2 consumers and providers are unchanged.
++            // Bit 0: native ArtMethod backups use ART generic JNI frames, including after JIT compilation.
++            struct LspNativeExtensionsV1 { uint32_t version; uint32_t size; uint64_t flags; };
++            if (auto extension = reinterpret_cast<void (*)(const LspNativeExtensionsV1 *)>(
++                    dlsym(handle, "lsp_native_extensions"))) {
++                const LspNativeExtensionsV1 features{1, sizeof(LspNativeExtensionsV1), 1u | 4u};
++                extension(&features);
++            }
+             if (auto callback = native_init(g_native_api_entries)) {
+                 g_module_loaded_callbacks.push_back(callback);
+                 LOGI("Initialized native module '{}' and registered its callback.",
+@@ -201,6 +209,17 @@ inline static auto do_dlopen_hook =
+     return handle;
+ };
+ 
+-bool InstallNativeAPI(const lsplant::HookHandler &handler) { return handler(do_dlopen_hook); }
++bool InstallNativeAPI(const lsplant::HookHandler &handler) {
++    struct Installation { const lsplant::HookHandler &handler; bool installed = false; } installation{handler};
++    // Bionic's __loader_dl_iterate_phdr holds g_dl_mutex across this callback, the same recursive
++    // lock used by __loader_dlopen. No other loader thread can be inside the patched loader method.
++    // Perform first code publication here, before app code and native-module callbacks are admitted.
++    dl_iterate_phdr([](dl_phdr_info *, size_t, void *opaque) {
++        auto &state = *static_cast<Installation *>(opaque);
++        state.installed = state.handler(do_dlopen_hook);
++        return 1;
++    }, &installation);
++    return installation.installed;
++}
+ 
+ }  // namespace vector::native
+diff --git a/services/daemon-service/src/main/aidl/org/matrix/vector/ipc/IVectorDaemon.aidl b/services/daemon-service/src/main/aidl/org/matrix/vector/ipc/IVectorDaemon.aidl
+index b449f136..f879bde9 100644
+--- a/services/daemon-service/src/main/aidl/org/matrix/vector/ipc/IVectorDaemon.aidl
++++ b/services/daemon-service/src/main/aidl/org/matrix/vector/ipc/IVectorDaemon.aidl
+@@ -1,6 +1,7 @@
+ package org.matrix.vector.ipc;
+ 
+ import org.matrix.vector.ipc.IFrameworkService;
++import android.os.Bundle;
+ 
+ /**
+  * The daemon's front door, reached from a newly specialized process through the zygisk bridge.
+@@ -43,4 +44,7 @@ interface IVectorDaemon {
+ 
+     /** Asks the daemon to bring the manager up before it is needed. */
+     boolean preStartManager();
++
++    /** Optional debug role. Identity must be resolved inside system_server from the actual Binder caller. */
++    @nullable IFrameworkService attachDebugProcess(in Bundle identity, IBinder processLifeToken);
+ }
+diff --git a/xposed/src/main/kotlin/org/matrix/vector/impl/core/VectorModuleManager.kt b/xposed/src/main/kotlin/org/matrix/vector/impl/core/VectorModuleManager.kt
+index ae03bf27..680621a3 100644
+--- a/xposed/src/main/kotlin/org/matrix/vector/impl/core/VectorModuleManager.kt
++++ b/xposed/src/main/kotlin/org/matrix/vector/impl/core/VectorModuleManager.kt
+@@ -72,6 +72,10 @@ object VectorModuleManager {
+                 override fun isSystemServer(): Boolean = isSystemServer
+ 
+                 override fun getProcessName(): String = processName
++
++                // Optional extension, reflected only by modules that support isolated debug roles.
++                @androidx.annotation.Keep
++                fun getLspProcessService(): android.os.IBinder = module.service.asBinder()
+             }
+         entries.forEach { entry ->
+             runCatching { entry.onModuleLoaded(param) }
+diff --git a/zygisk/src/main/cpp/include/ipc_bridge.h b/zygisk/src/main/cpp/include/ipc_bridge.h
+index d3f6cec0..5c006f7a 100644
+--- a/zygisk/src/main/cpp/include/ipc_bridge.h
++++ b/zygisk/src/main/cpp/include/ipc_bridge.h
+@@ -44,7 +44,8 @@ public:
+      * @param nice_name The process name.
+      * @return A ScopedLocalRef to the Binder object, or nullptr on failure.
+      */
+-    lsplant::ScopedLocalRef<jobject> RequestAppBinder(JNIEnv *env, jstring nice_name);
++    lsplant::ScopedLocalRef<jobject> RequestAppBinder(JNIEnv *env, jstring nice_name, bool isolated = false,
++                                                    bool* identity_pending = nullptr);
+ 
+     /**
+      * @brief Tells whether a system_server is already serving binder calls.
+diff --git a/zygisk/src/main/cpp/ipc_bridge.cpp b/zygisk/src/main/cpp/ipc_bridge.cpp
+index 2cd6bf80..ca74a3bf 100644
+--- a/zygisk/src/main/cpp/ipc_bridge.cpp
++++ b/zygisk/src/main/cpp/ipc_bridge.cpp
+@@ -236,7 +236,9 @@ void IPCBridge::Initialize(JNIEnv *env) {
+     initialized_ = true;
+ }
+ 
+-lsplant::ScopedLocalRef<jobject> IPCBridge::RequestAppBinder(JNIEnv *env, jstring nice_name) {
++lsplant::ScopedLocalRef<jobject> IPCBridge::RequestAppBinder(JNIEnv *env, jstring nice_name, bool isolated,
++                                                          bool* identity_pending) {
++    if (identity_pending) *identity_pending = false;
+     if (!initialized_) {
+         LOGE("RequestAppBinder failed: IPCBridge not initialized.");
+         return {env, nullptr};
+@@ -270,7 +272,7 @@ lsplant::ScopedLocalRef<jobject> IPCBridge::RequestAppBinder(JNIEnv *env, jstrin
+     }
+ 
+     // Write the request data to the 'data' parcel.
+-    lsplant::JNI_CallVoidMethod(env, parcels.data.get(), write_int_method_, kActionGetBinder);
++    lsplant::JNI_CallVoidMethod(env, parcels.data.get(), write_int_method_, isolated ? 3 : kActionGetBinder);
+     lsplant::JNI_CallVoidMethod(env, parcels.data.get(), write_string_method_, nice_name);
+     lsplant::JNI_CallVoidMethod(env, parcels.data.get(), write_strong_binder_method_,
+                                 heartbeat_binder.get());
+@@ -290,6 +292,10 @@ lsplant::ScopedLocalRef<jobject> IPCBridge::RequestAppBinder(JNIEnv *env, jstrin
+         } else {
+             result_binder =
+                 lsplant::JNI_CallObjectMethod(env, parcels.reply.get(), read_strong_binder_method_);
++            if (isolated) {
++                const int pending = lsplant::JNI_CallIntMethod(env, parcels.reply.get(), read_int_method_);
++                if (identity_pending) *identity_pending = pending == 1;
++            }
+             if (result_binder) {
+                 // IMPORTANT: Keep the heartbeat binder alive by making it a global ref.
+                 // If we don't do this, it gets garbage collected and the remote service
+diff --git a/zygisk/src/main/cpp/module.cpp b/zygisk/src/main/cpp/module.cpp
+index 001e85c3..f057fb77 100644
+--- a/zygisk/src/main/cpp/module.cpp
++++ b/zygisk/src/main/cpp/module.cpp
+@@ -7,6 +7,7 @@
+ #include <jni/jni_bridge.h>
+ #include <sys/system_properties.h>
+ #include <unistd.h>
++#include <atomic>
+ 
+ #include <zygisk.hpp>
+ 
+@@ -102,6 +103,14 @@ protected:
+     void SetupEntryClass(JNIEnv *env) override;
+ 
+ private:
++    void InjectApp(jstring nice_name, jstring app_data_dir);
++    bool InstallAppZygoteBridge();
++    static void SetArgV0Hook(JNIEnv* env, jclass type, jstring name);
++    using SetArgV0 = void (*)(JNIEnv*, jclass, jstring);
++    inline static SetArgV0 original_set_arg_v0_ = nullptr;
++    inline static VectorModule* app_zygote_module_ = nullptr;
++    inline static pid_t app_zygote_pid_ = 0;
++    inline static std::atomic<pid_t> child_entry_pid_{0};
+     /**
+      * @brief Encapsulates the logic for telling Zygisk whether to unload our library.
+      *
+@@ -118,8 +127,7 @@ private:
+     const lsplant::InitInfo init_info_{
+         .inline_hooker =
+             [](auto target, auto replace) {
+-                void *backup = nullptr;
+-                return HookInline(target, replace, &backup) == 0 ? backup : nullptr;
++                return HookInlineBackup(target, replace);
+             },
+         .inline_unhooker = [](auto target) { return UnhookInline(target) == 0; },
+         .art_symbol_resolver =
+@@ -133,6 +141,8 @@ private:
+     // State managed within the class instance for each forked process.
+     bool should_inject_ = false;
+     bool is_manager_app_ = false;
++    bool is_isolated_target_ = false;
++    bool has_child_entry_ = false;
+ };
+ 
+ // =========================================================================================
+@@ -225,7 +235,8 @@ void VectorModule::onLoad(zygisk::Api *api, JNIEnv *env) {
+     this->env_ = env;
+ 
+     // Create two singlton instances for classes Context and ConfigBridge
+-    instance_.reset(this);
++    // A provider may re-enter a module inherited from an App Zygote in its fork child.
++    if (instance_.get() != this) instance_.reset(this);
+     ConfigImpl::Init();
+     LOGD("Vector Zygisk module loaded");
+ }
+@@ -234,6 +245,8 @@ void VectorModule::preAppSpecialize(zygisk::AppSpecializeArgs *args) {
+     // Reset state for this new process fork.
+     should_inject_ = false;
+     is_manager_app_ = false;
++    is_isolated_target_ = false;
++    has_child_entry_ = false;
+ 
+     // --- Manager App Special Handling ---
+     // We identify our manager app by a special UID and
+@@ -285,23 +298,29 @@ void VectorModule::preAppSpecialize(zygisk::AppSpecializeArgs *args) {
+     // Determine if the current process is a valid target for injection.
+     lsplant::JUTFString nice_name_str(env_, args->nice_name);
+ 
+-    // An app without a data directory cannot be a target.
+-    if (!args->app_data_dir) {
+-        LOGD("Skipping injection for '{}': no app_data_dir.", nice_name_str.get());
++    // Zygisk providers need not inject again in an App Zygote's later forked children.
++    // Keep only a JNI forwarder here: no Binder, framework DEX, ART hooks or worker runtime.
++    // AOSP's slow and repeated-fork paths both call setAppProcessName after specialization
++    // and before ZygoteInit.zygoteInit/ActivityThread. The child authenticates through AMS.
++    if (args->is_child_zygote && *args->is_child_zygote) {
++        lsplant::JUTFString se_info(env_, args->se_info);
++        if (se_info.get() && std::string_view(se_info.get()) == "app_zygote") {
++            has_child_entry_ = InstallAppZygoteBridge();
++        }
+         return;
+     }
+ 
+-    // Child Zygotes are specialized zygotes for apps like WebView and are not targets.
+-    if (args->is_child_zygote && *args->is_child_zygote) {
+-        LOGD("Skipping injection for '{}': is a child zygote.", nice_name_str.get());
++    // An app without a data directory cannot be a target.
++    const uid_t app_id = args->uid % PER_USER_RANGE;
++    is_isolated_target_ = (app_id >= FIRST_ISOLATED_UID && app_id <= LAST_ISOLATED_UID) ||
++                         (app_id >= FIRST_APP_ZYGOTE_ISOLATED_UID && app_id <= LAST_APP_ZYGOTE_ISOLATED_UID);
++    if (!args->app_data_dir && !is_isolated_target_) {
++        LOGD("Skipping injection for '{}': no app_data_dir.", nice_name_str.get());
+         return;
+     }
+ 
+-    // Skip isolated processes, which are heavily sandboxed.
+-    const uid_t app_id = args->uid % PER_USER_RANGE;
+-    if ((app_id >= FIRST_ISOLATED_UID && app_id <= LAST_ISOLATED_UID) ||
+-        (app_id >= FIRST_APP_ZYGOTE_ISOLATED_UID && app_id <= LAST_APP_ZYGOTE_ISOLATED_UID) ||
+-        app_id == SHARED_RELRO_UID) {
++    // Isolated children use a distinct AMS-authenticated, explicitly opted-in debug path below.
++    if (app_id == SHARED_RELRO_UID) {
+         LOGV("Skipping injection for '{}': is an isolated process (UID: {}).", nice_name_str.get(),
+              app_id);
+         return;
+@@ -313,6 +332,10 @@ void VectorModule::preAppSpecialize(zygisk::AppSpecializeArgs *args) {
+ }
+ 
+ void VectorModule::postAppSpecialize(const zygisk::AppSpecializeArgs *args) {
++    if (has_child_entry_) {
++        SetAllowUnload(false);
++        return;
++    }
+     if (!should_inject_) {
+         SetAllowUnload(true);  // Not a target, allow module to be unloaded.
+         return;
+@@ -321,13 +344,63 @@ void VectorModule::postAppSpecialize(const zygisk::AppSpecializeArgs *args) {
+     if (is_manager_app_) {
+         args->nice_name = env_->NewStringUTF(kManagerPackageName);
+     }
++    if (original_set_arg_v0_ && getpid() != app_zygote_pid_) {
++        pid_t empty = 0;
++        if (!child_entry_pid_.compare_exchange_strong(empty, getpid(), std::memory_order_relaxed)) return;
++    }
++    InjectApp(args->nice_name, args->app_data_dir);
++}
++
++bool VectorModule::InstallAppZygoteBridge() {
++    static_assert(std::atomic<pid_t>::is_always_lock_free);
++    app_zygote_pid_ = getpid();
++    app_zygote_module_ = this;
++    child_entry_pid_.store(0, std::memory_order_relaxed);
++    for (const char* name : {"setArgV0Native", "setArgV0"}) {
++        JNINativeMethod method{const_cast<char*>(name), const_cast<char*>("(Ljava/lang/String;)V"),
++                               reinterpret_cast<void*>(SetArgV0Hook)};
++        api_->hookJniNativeMethods(env_, "android/os/Process", &method, 1);
++        if (method.fnPtr && method.fnPtr != reinterpret_cast<void*>(SetArgV0Hook)) {
++            original_set_arg_v0_ = reinterpret_cast<SetArgV0>(method.fnPtr);
++            LOGD("App Zygote child entry retained via Process.{}", name);
++            return true;
++        }
++    }
++    LOGW("App Zygote child entry unavailable: no supported native process-name method");
++    return false;
++}
++
++void VectorModule::SetArgV0Hook(JNIEnv* env, jclass type, jstring name) {
++    original_set_arg_v0_(env, type, name);
++    if (env->ExceptionCheck() || getpid() == app_zygote_pid_) return;
++    const uid_t app_id = getuid() % PER_USER_RANGE;
++    if (app_id < FIRST_APP_ZYGOTE_ISOLATED_UID || app_id > LAST_ISOLATED_UID) return;
++    pid_t empty = 0;
++    if (!child_entry_pid_.compare_exchange_strong(empty, getpid(), std::memory_order_relaxed)) return;
++    auto* module = app_zygote_module_;
++    // The Zygisk API belongs to the parent specialization and is invalid in the child.
++    module->api_ = nullptr;
++    module->env_ = env;
++    module->is_manager_app_ = false;
++    module->is_isolated_target_ = true;
++    module->InjectApp(name, nullptr);
++}
++
++void VectorModule::InjectApp(jstring nice_name, jstring app_data_dir) {
+ 
+     // --- Framework Injection ---
+-    lsplant::JUTFString nice_name_str(env_, args->nice_name);
++    lsplant::JUTFString nice_name_str(env_, nice_name);
+     LOGD("Asking the daemon about '{}'.", nice_name_str.get());
+ 
+     auto &ipc_bridge = IPCBridge::GetInstance();
+-    auto binder = ipc_bridge.RequestAppBinder(env_, args->nice_name);
++    bool identity_pending = false;
++    auto binder = ipc_bridge.RequestAppBinder(env_, nice_name, is_isolated_target_, &identity_pending);
++    // Zygote's parent publishes its result to AMS concurrently with child specialization.
++    // A missing creation record is never replaced by trusting the supplied process name.
++    for (int attempt = 0; identity_pending && !binder && attempt < 19; ++attempt) {
++        usleep(10000);
++        binder = ipc_bridge.RequestAppBinder(env_, nice_name, true, &identity_pending);
++    }
+     if (!binder) {
+         // Usually because nothing has it in scope, but the daemon may also not be up yet or have
+         // registered this process already. Only it knows which, and it logs the reason itself.
+@@ -363,7 +436,7 @@ void VectorModule::postAppSpecialize(const zygisk::AppSpecializeArgs *args) {
+     // Hand off control to the Java side of the framework.
+     bool entered = this->FindAndCall(
+         env_, "forkCommon", "(ZZLjava/lang/String;Ljava/lang/String;Landroid/os/IBinder;)V",
+-        JNI_FALSE, JNI_FALSE, args->nice_name, args->app_data_dir, binder.get(), is_manager_app_);
++        JNI_FALSE, JNI_FALSE, nice_name, app_data_dir, binder.get(), is_manager_app_);
+ 
+     if (entered) {
+         LOGV("Injected Vector framework into '{}'.", nice_name_str.get());
+@@ -475,6 +548,9 @@ void VectorModule::postServerSpecialize(const zygisk::ServerSpecializeArgs *args
+ }
+ 
+ void VectorModule::SetAllowUnload(bool unload) {
++    // This remains true even if a provider also supplies specialization callbacks in the child.
++    // Its inherited Process JNI entry still references our text on every rejection/failure path.
++    if (original_set_arg_v0_) unload = false;
+     if (api_ && unload) {
+         LOGD("Allowing Zygisk to unload module library.");
+         api_->setOption(zygisk::DLCLOSE_MODULE_LIBRARY);
+diff --git a/zygisk/src/main/kotlin/org/matrix/vector/service/BridgeService.kt b/zygisk/src/main/kotlin/org/matrix/vector/service/BridgeService.kt
+index 09c7bd7a..89ac415e 100644
+--- a/zygisk/src/main/kotlin/org/matrix/vector/service/BridgeService.kt
++++ b/zygisk/src/main/kotlin/org/matrix/vector/service/BridgeService.kt
+@@ -26,6 +26,7 @@ object BridgeService {
+         UNKNOWN,
+         SEND_BINDER, // Daemon sending the system service binder
+         GET_BINDER, // Process requesting its specific application service
++        GET_DEBUG_BINDER, // Isolated caller, resolved from AMS rather than a claimed package/UID
+     }
+ 
+     @Volatile private var serviceBinder: IBinder? = null
+@@ -119,6 +120,27 @@ object BridgeService {
+                         true
+                     } else false
+                 }
++                Action.GET_DEBUG_BINDER -> {
++                    if (reply == null) return false
++                    data.readString() // Legacy wire name is not an authority for an isolated process.
++                    val heartBeat = data.readStrongBinder() ?: return false
++                    val uid = Binder.getCallingUid()
++                    val pid = Binder.getCallingPid()
++                    val token = Binder.clearCallingIdentity()
++                    var pending = false
++                    val appService = try {
++                        val identity = IsolatedProcessIdentity.resolve(uid, pid)
++                        pending = identity?.getBoolean("pending") == true
++                        if (identity == null) Log.d("LspDebugProcess", "AMS declined uid=$uid pid=$pid")
++                        if (identity == null || pending) null else service?.attachDebugProcess(identity, heartBeat)
++                    } finally {
++                        Binder.restoreCallingIdentity(token)
++                    }
++                    reply.writeNoException()
++                    reply.writeStrongBinder(appService?.asBinder())
++                    reply.writeInt(if (pending) 1 else 0)
++                    true
++                }
+                 else -> false
+             }
+         } catch (e: Throwable) {
+diff --git a/zygisk/src/main/kotlin/org/matrix/vector/service/IsolatedProcessIdentity.kt b/zygisk/src/main/kotlin/org/matrix/vector/service/IsolatedProcessIdentity.kt
+new file mode 100644
+index 00000000..70063a58
+--- /dev/null
++++ b/zygisk/src/main/kotlin/org/matrix/vector/service/IsolatedProcessIdentity.kt
+@@ -0,0 +1,49 @@
++package org.matrix.vector.service
++
++import android.app.ActivityThread
++import android.content.Context
++import android.content.pm.ApplicationInfo
++import android.os.Bundle
++import org.matrix.vector.util.Log
++
++/** Resolve a Binder caller through system_server's process records, never through caller assertions. */
++internal object IsolatedProcessIdentity {
++    private fun pending() = Bundle().apply { putBoolean("pending", true) }
++    fun resolve(uid: Int, pid: Int): Bundle? {
++        val appId = uid % 100000
++        if (pid <= 0 || appId !in 90000..99999) return null
++        return runCatching {
++            val amClass = Class.forName("android.app.ActivityManagerInternal")
++            val services = Class.forName("com.android.server.LocalServices")
++            val am = services.getMethod("getService", Class::class.java).invoke(null, amClass)
++                ?: return null
++            val pkg = amClass.getMethod("getPackageNameByPid", Int::class.javaPrimitiveType)
++                .invoke(am, pid) as? String ?: return pending()
++            val states = amClass.getMethod("getMemoryStateForProcesses").invoke(am) as List<*>
++            val state = states.firstOrNull { item ->
++                item != null && item.javaClass.getField("pid").getInt(item) == pid &&
++                    item.javaClass.getField("uid").getInt(item) == uid
++            } ?: return pending()
++            val process = state.javaClass.getField("processName").get(state) as String
++            // Hidden stubs expose ContextImpl as public, but the device class is package-private.
++            // Invoke through Context so the injected loader never calls ContextImpl methods directly.
++            val context: Context = ActivityThread.currentActivityThread().systemContext
++            val pm = context.packageManager
++            val info = pm.javaClass.getMethod("getApplicationInfoAsUser", String::class.java,
++                Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
++                .invoke(pm, pkg, 0, uid / 100000) as ApplicationInfo
++            if (info.uid % 100000 !in 10000..89999 || info.uid / 100000 != uid / 100000) return null
++            val children = amClass.getMethod("getIsolatedProcesses", Int::class.javaPrimitiveType)
++                .invoke(am, info.uid) as? List<*> ?: return null
++            if (!children.contains(pid)) return null
++            Bundle().apply {
++                putString("package", pkg)
++                putString("process", process)
++                putInt("uid", uid)
++                putInt("pid", pid)
++                putInt("ownerUid", info.uid)
++                putString("role", if (appId < 99000) "APP_ZYGOTE_CHILD" else "ISOLATED_CHILD")
++            }
++        }.onFailure { Log.w("LspDebugProcess", "AMS identity lookup failed uid=$uid pid=$pid", it) }.getOrNull()
++    }
++}
+diff --git a/daemon/src/main/kotlin/org/matrix/vector/daemon/ipc/DebugProcessBroker.kt b/daemon/src/main/kotlin/org/matrix/vector/daemon/ipc/DebugProcessBroker.kt
+new file mode 100644
+index 00000000..e7e5bdfb
+--- /dev/null
++++ b/daemon/src/main/kotlin/org/matrix/vector/daemon/ipc/DebugProcessBroker.kt
+@@ -0,0 +1,196 @@
++package org.matrix.vector.daemon.ipc
++
++import android.os.Binder
++import android.os.Bundle
++import android.os.IBinder
++import android.os.Parcel
++import android.content.pm.PackageManager
++import java.io.File
++import java.util.UUID
++import org.matrix.vector.daemon.data.ConfigCache
++import org.matrix.vector.daemon.data.ModuleDatabase
++import org.matrix.vector.daemon.data.PreferenceStore
++import org.matrix.vector.ipc.LoadedModule
++import org.matrix.vector.daemon.system.packageManager
++import org.matrix.vector.daemon.system.getPackageInfoCompat
++import org.matrix.vector.util.Log
++
++/** Optional, module-scoped control rendezvous for identities that cannot use app ContentProviders. */
++object DebugProcessBroker {
++    const val TRANSACTION = 0x4c535044
++    const val DESCRIPTOR = "io.github.libxposed.debug.process.v1"
++    private const val GROUP = "lsp.debug.processes.v1"
++    private data class Key(val module: String, val uid: Int, val pid: Int, val creation: String)
++    private class Endpoint(val key: Key, val identity: Bundle, val binder: IBinder) {
++        lateinit var death: IBinder.DeathRecipient
++    }
++    private val gate = Any()
++    private val endpoints = mutableMapOf<Key, Endpoint>()
++
++    private fun scoped(module: String, pkg: String, user: Int): Boolean =
++        ModuleDatabase.getModuleScope(module)?.any { it.packageName == pkg && it.userId == user } == true
++
++    fun modules(identity: Bundle): List<LoadedModule> {
++        val pkg = identity.getString("package") ?: return emptyList()
++        val owner = identity.getInt("ownerUid", -1)
++        return ConfigCache.getDebugModules(pkg, owner).filter {
++            scoped(it.packageName, pkg, owner / 100000) &&
++                PreferenceStore.getModulePrefs(it.packageName, owner / 100000, GROUP)[pkg] == true
++        }
++    }
++
++    /** Only the system_server bridge may supply this AMS-derived snapshot. Verify the live kernel identity too. */
++    fun verifyCreation(identity: Bundle): Bundle? = runCatching {
++        val pid = identity.getInt("pid", -1)
++        val uid = identity.getInt("uid", -1)
++        val owner = identity.getInt("ownerUid", -1)
++        if (pid <= 0 || uid < 0 || uid % 100000 !in 90000..99999 || owner < 10000 ||
++            owner / 100000 != uid / 100000) return null
++        val status = File("/proc/$pid/status").readText()
++        val realUid = status.lineSequence().first { it.startsWith("Uid:") }
++            .split(Regex("\\s+"))[1].toInt()
++        if (realUid != uid) {
++            Log.w("LspDebugProcess", "Kernel UID mismatch pid=$pid expected=$uid actual=$realUid")
++            return null
++        }
++        val domain = File("/proc/$pid/attr/current").readText().trim().trimEnd('\u0000')
++        if (domain.split(':').getOrNull(2) != "isolated_app") {
++            Log.w("LspDebugProcess", "Unsupported debug domain pid=$pid domain=$domain")
++            return null
++        }
++        val stat = File("/proc/$pid/stat").readText()
++        val start = stat.substringAfterLast(") ").split(' ')[19].toLong()
++        val role = if (uid % 100000 < 99000) "APP_ZYGOTE_CHILD" else "ISOLATED_CHILD"
++        if (identity.getString("role") != role) return null
++        Bundle(identity).apply {
++            putLong("startTicks", start)
++            putString("domain", domain)
++            putString("creation", UUID.randomUUID().toString())
++        }
++    }.onFailure { Log.w("LspDebugProcess", "Kernel identity verification failed", it) }.getOrNull()
++
++    private fun current(module: String, uid: Int, pid: Int, requireScope: Boolean = true): Bundle {
++        val identity = FrameworkService.debugIdentity(uid, pid, module)
++            ?: throw SecurityException("No injected debug process")
++        val pkg = identity.getString("package") ?: throw SecurityException("Missing owner")
++        if (requireScope && !scoped(module, pkg, uid / 100000)) throw SecurityException("Debug scope removed")
++        val controller = ConfigCache.state.modules[module] ?: throw SecurityException("Module removed")
++        val installed = packageManager?.getPackageInfoCompat(module, PackageManager.GET_SIGNATURES, uid / 100000)
++            ?: throw SecurityException("Module not installed")
++        val controllerUid = installed.applicationInfo?.uid ?: throw SecurityException("Module UID missing")
++        if (controllerUid != uid / 100000 * 100000 + controller.appId)
++            throw SecurityException("Module identity changed")
++        val signatures = installed.signatures?.map { it.toCharsString() }
++            ?: throw SecurityException("Module signatures missing")
++        if (signatures.isEmpty()) throw SecurityException("Module signatures empty")
++        identity.putInt("controllerUid", controllerUid)
++        identity.putStringArrayList("signatures", ArrayList(signatures))
++        return identity
++    }
++
++    private fun forgetLocked(endpoint: Endpoint) {
++        if (endpoints.remove(endpoint.key, endpoint))
++            runCatching { endpoint.binder.unlinkToDeath(endpoint.death, 0) }
++    }
++
++    fun forget(uid: Int, pid: Int, creation: String) = synchronized(gate) {
++        endpoints.values.filter { it.key.uid == uid && it.key.pid == pid && it.key.creation == creation }.toList()
++            .forEach { forgetLocked(it) }
++    }
++
++    fun target(module: String, operation: String, input: Bundle): Bundle {
++        val uid = Binder.getCallingUid()
++        val pid = Binder.getCallingPid()
++        // Scope withdrawal must still let the verified controller stop/revoke the existing endpoint.
++        val identity = current(module, uid, pid, operation != "controller")
++        return when (operation) {
++            "identity", "controller" -> identity
++            "register" -> {
++                if (input.keySet() != setOf("instance", "endpoint")) throw SecurityException("Registration fields")
++                val instance = input.getString("instance") ?: throw SecurityException("Missing instance")
++                if (UUID.fromString(instance).toString() != instance) throw SecurityException("Invalid instance")
++                val binder = input.getBinder("endpoint") ?: throw SecurityException("Missing endpoint")
++                val key = Key(module, uid, pid, identity.getString("creation")!!)
++                synchronized(gate) {
++                    val previous = endpoints[key]
++                    if (previous != null) {
++                        if (previous.binder != binder || previous.identity.getString("instance") != instance)
++                            throw SecurityException("Debug endpoint already registered")
++                    } else {
++                        if (endpoints.size >= 256) throw IllegalStateException("Debug endpoint quota")
++                        val row = Bundle(identity).apply {
++                            remove("signatures")
++                            remove("controllerUid")
++                            putString("instance", instance)
++                            putInt("sdk", 1)
++                        }
++                        val endpoint = Endpoint(key, row, binder)
++                        endpoint.death = IBinder.DeathRecipient { synchronized(gate) { forgetLocked(endpoint) } }
++                        binder.linkToDeath(endpoint.death, 0)
++                        endpoints[key] = endpoint
++                        if (!binder.isBinderAlive || FrameworkService.debugIdentity(uid, pid, module)
++                                ?.getString("creation") != key.creation) {
++                            forgetLocked(endpoint)
++                            throw SecurityException("Debug process died during registration")
++                        }
++                    }
++                }
++                Bundle().apply { putBoolean("registered", true) }
++            }
++            else -> throw IllegalArgumentException("Unknown injected debug operation")
++        }
++    }
++
++    fun controller(module: String, user: Int, operation: String, input: Bundle): Bundle = when (operation) {
++        "capabilities" -> Bundle().apply {
++            putInt("version", 1)
++            putStringArrayList("roles", arrayListOf("ISOLATED_CHILD", "APP_ZYGOTE_CHILD"))
++        }
++        "enable" -> {
++            if (input.keySet() != setOf("package", "enabled")) throw IllegalArgumentException("Role fields")
++            val pkg = input.getString("package") ?: throw IllegalArgumentException("Missing package")
++            if (!scoped(module, pkg, user)) throw SecurityException("Target is not in scope")
++            val prefs = PreferenceStore.getModulePrefs(module, user, GROUP)
++            val previous = prefs[pkg] == true
++            val enabled = input.get("enabled") as? Boolean ?: throw IllegalArgumentException("Role flag type")
++            if (enabled && !previous && prefs.values.count { it == true } >= 64)
++                throw IllegalStateException("Debug role quota")
++            PreferenceStore.updateModulePref(module, user, GROUP, pkg, if (enabled) true else null)
++            Bundle().apply {
++                putBoolean("enabled", enabled)
++                putBoolean("previous", previous)
++            }
++        }
++        "list" -> {
++            val snapshot = synchronized(gate) {
++                endpoints.values.filter { it.key.module == module && it.key.uid / 100000 == user }.toList()
++            }
++            val rows = arrayListOf<Bundle>()
++            for (endpoint in snapshot) {
++                runCatching {
++                    val now = current(module, endpoint.key.uid, endpoint.key.pid)
++                    if (now.getString("creation") != endpoint.key.creation)
++                        throw SecurityException("Debug process generation changed")
++                    if (endpoint.binder.isBinderAlive) rows.add(Bundle(endpoint.identity).apply {
++                        putBinder("endpoint", endpoint.binder)
++                    })
++                }
++            }
++            Bundle().apply { putParcelableArrayList("targets", rows) }
++        }
++        else -> throw IllegalArgumentException("Unknown controller debug operation")
++    }
++
++    fun transact(data: Parcel, reply: Parcel?, flags: Int, handler: (String, Bundle) -> Bundle): Boolean {
++        if (reply == null || flags and IBinder.FLAG_ONEWAY != 0 || data.dataSize() > 65536)
++            throw SecurityException("Debug transaction bounds: flags=$flags bytes=${data.dataSize()}")
++        data.enforceInterface(DESCRIPTOR)
++        val operation = data.readString() ?: throw IllegalArgumentException("Missing operation")
++        val input = data.readBundle(DebugProcessBroker::class.java.classLoader) ?: Bundle()
++        if (data.dataAvail() != 0 || input.size() > 4) throw IllegalArgumentException("Debug transaction fields")
++        val result = handler(operation, input)
++        reply.writeNoException()
++        reply.writeBundle(result)
++        return true
++    }
++}

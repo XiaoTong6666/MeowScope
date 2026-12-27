@@ -1,0 +1,35 @@
+[versions]
+agp = "9.5.3"
+kotlin = "2.5.0"
+ezxhelper = "3.2.0-preview1"
+dexkit = "2.3.1"
+dexlib2 = "2.5.2"
+spotless = "8.12.0"
+json = "20261213"
+junit = "4.13.2"
+androidx-annotation = "1.10.0"
+libxposed-annotation = "1.0.0"
+libxposed-lint = "1.0.0"
+lint-tests = "32.5.3"
+ecj = "3.38.0"
+r8 = "8.5.35"
+
+[libraries]
+json = { module = "org.json:json", version.ref = "json" }
+junit = { module = "junit:junit", version.ref = "junit" }
+androidx-annotation = { module = "androidx.annotation:annotation", version.ref = "androidx-annotation" }
+libxposed-annotation = { module = "io.github.libxposed:annotation", version.ref = "libxposed-annotation" }
+libxposed-lint = { module = "io.github.libxposed:lint", version.ref = "libxposed-lint" }
+lint-api = { module = "com.android.tools.lint:lint-api", version.ref = "lint-tests" }
+lint-tests = { module = "com.android.tools.lint:lint-tests", version.ref = "lint-tests" }
+ezxhelper-core = { module = "io.github.kyuubiran.ezxhelper:core", version.ref = "ezxhelper" }
+dexkit = { module = "org.luckypray:dexkit", version.ref = "dexkit" }
+dexlib2 = { module = "org.smali:dexlib2", version.ref = "dexlib2" }
+ecj = { module = "org.eclipse.jdt:ecj", version.ref = "ecj" }
+r8 = { module = "com.android.tools:r8", version.ref = "r8" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }

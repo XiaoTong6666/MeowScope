@@ -1,0 +1,6 @@
+{
+  "pkg": "external-import", "sourceRoot": "src/java", "javaVersion": "17",
+  "androidSdkVersion": "36", "buildToolsVersion": "36.0.0",
+  "entryClass": "payload.ExternalScript", "entryMethod": "onStart",
+  "namePOC": "meowscope external DEPLOYMENT import", "authorPOC": "meowscope", "signBundles": false
+}

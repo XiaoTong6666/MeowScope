@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <provider android:name="io.github.xiaotong6666.meowscope.control.IdleDocumentProvider" android:authorities="io.github.xiaotong6666.meowscope.test.idle-document" android:exported="true" />
+        <provider android:name="io.github.xiaotong6666.meowscope.control.TimelineExportProvider" android:authorities="io.github.xiaotong6666.meowscope.test.export" android:exported="true" />
+    </application>
+</manifest>
