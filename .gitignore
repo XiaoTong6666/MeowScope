@@ -1,0 +1,13 @@
+/.gradle/
+/.idea/
+/.kotlin/
+/local.properties
+**/build/
+**/.cxx/
+**/__pycache__/
+
+# Local planning, review notes and agent context are not publication inputs.
+/docs/
+/DYNAMIC_HOOK_TOOL_PLAN.md
+/AGENTS.md
+/.lcm/

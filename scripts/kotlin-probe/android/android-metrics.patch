@@ -1,0 +1,94 @@
+--- a/org/jetbrains/kotlin/util/PerformanceManager.kt
++++ b/org/jetbrains/kotlin/util/PerformanceManager.kt
+@@ -13,10 +13,6 @@
+ import org.jetbrains.kotlin.stats.SingleReportsData
+ import org.jetbrains.kotlin.stats.StatsCalculator
+ import java.io.File
+-import java.lang.management.CompilationMXBean
+-import java.lang.management.GarbageCollectorMXBean
+-import java.lang.management.ManagementFactory
+-import java.lang.management.ThreadMXBean
+ import java.text.SimpleDateFormat
+ import java.util.*
+ 
+@@ -30,7 +26,6 @@
+     }
+ 
+     private lateinit var thread: Thread
+-    private lateinit var threadMXBean: ThreadMXBean
+ 
+     init {
+         initializeCurrentThread()
+@@ -38,17 +33,11 @@
+ 
+     private fun currentTime(): Time {
+         val nanos = System.nanoTime()
+-        return when {
+-            detailedPerf -> Time(nanos, threadMXBean.currentThreadUserTime, threadMXBean.currentThreadCpuTime)
+-            else -> Time(nanos, userNanos = 0, cpuNanos = 0)
+-        }
++        return Time(nanos, userNanos = 0, cpuNanos = 0)
+     }
+ 
+     private var currentPhaseType: PhaseType = PhaseType.Initialization
+     private var phaseStartTime: Time? = currentTime()
+-    private var compilationMXBean: CompilationMXBean? = null
+-    private var jitStartTime: Long? = null
+-    private var garbageCollectorMXBeans: List<GarbageCollectorMXBean> = emptyList()
+ 
+     private val phaseMeasurements: MutableMap<PhaseType, Time> = sortedMapOf()
+     private val phaseSideMeasurements: MutableMap<PhaseSideType, SideStats> = sortedMapOf()
+@@ -79,13 +68,16 @@
+     val isPhaseMeasuring: Boolean
+         get() = phaseStartTime != null
+     var detailedPerf: Boolean = false
++        set(value) {
++            require(!value) { "Thread CPU/user metrics are unavailable in the Android compiler adapter" }
++            field = false
++        }
+ 
+     fun getTargetInfo(): String =
+         listOfNotNull(targetDescription, outputKind).joinToString("-") + " $files files ($lines lines)"
+ 
+     fun initializeCurrentThread() {
+         thread = Thread.currentThread()
+-        threadMXBean = ManagementFactory.getThreadMXBean().also { it.isThreadCpuTimeEnabled = true }
+     }
+ 
+     val unitStats: UnitStats by lazy {
+@@ -228,12 +220,7 @@
+         if (!compilerType.isK2) {
+             PerformanceCounter.setTimeCounterEnabled(true)
+         }
+-        compilationMXBean = ManagementFactory.getCompilationMXBean()
+-        jitStartTime = compilationMXBean?.totalCompilationTime
+-        garbageCollectorMXBeans = ManagementFactory.getGarbageCollectorMXBeans()
+-        garbageCollectorMXBeans.associateTo(gcMeasurements) {
+-            it.name to GarbageCollectionStats(it.name, it.collectionTime, it.collectionCount)
+-        }
++        // Android adapter: no JMX/JIT/GC collectors; wall-clock phase measurements remain available.
+     }
+ 
+     open fun addSourcesStats(files: Int, lines: Int) {
+@@ -298,21 +285,6 @@
+         notifyCurrentPhaseFinishedIfNeeded()
+ 
+         if (!isExtendedStatsEnabled) return
+-
+-        for (garbageCollectorMXBean in garbageCollectorMXBeans) {
+-            val startGcMeasurement = gcMeasurements.getValue(garbageCollectorMXBean.name)
+-            gcMeasurements[garbageCollectorMXBean.name] = GarbageCollectionStats(
+-                garbageCollectorMXBean.name,
+-                garbageCollectorMXBean.collectionTime - startGcMeasurement.millis,
+-                garbageCollectorMXBean.collectionCount - startGcMeasurement.count,
+-            )
+-        }
+-
+-        val localCompilationMXBean = compilationMXBean
+-        val localJitStartTime = jitStartTime
+-        if (localCompilationMXBean != null && localJitStartTime != null) {
+-            jitTimeMillis = localCompilationMXBean.totalCompilationTime - localJitStartTime
+-        }
+ 
+         if (!compilerType.isK2) {
+             PerformanceCounter.report { s -> extendedStats += s }

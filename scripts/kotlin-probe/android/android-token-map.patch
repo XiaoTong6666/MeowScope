@@ -1,0 +1,143 @@
+--- a/org/jetbrains/kotlin/kmp/utils/PsiTokenUtils.kt
++++ b/org/jetbrains/kotlin/kmp/utils/PsiTokenUtils.kt
+@@ -26,11 +26,138 @@
+     val indexToIdMap = mutableMapOf<Short, Int>()
+ 
+     var maxIndex: Short = 0
+-    var id = org.jetbrains.kotlin.kmp.parser.KtNodeTypes.FILE_ID
+     KtNodeTypes::class.java.declaredFields.forEach {
+         if (it.isAnnotationPresent(java.lang.Deprecated::class.java)) return@forEach
+         val index = (it.get(null) as IElementType).index
+-        indexToIdMap[index] = id++
++        // Match by name: reflection order is unspecified and changes in DEX.
++        // Compile-time constants avoid initializing the KMP parser object.
++        indexToIdMap[index] = when (it.name) {
++            "FILE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.FILE_ID
++            "CLASS" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.CLASS_ID
++            "FUN" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.FUNCTION_ID
++            "PROPERTY" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.PROPERTY_ID
++            "DESTRUCTURING_DECLARATION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.DESTRUCTURING_DECLARATION_ID
++            "DESTRUCTURING_DECLARATION_ENTRY" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.DESTRUCTURING_DECLARATION_ENTRY_ID
++            "OBJECT_DECLARATION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.OBJECT_DECLARATION_ID
++            "TYPEALIAS" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.TYPEALIAS_ID
++            "COMPANION_BLOCK" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.COMPANION_BLOCK_ID
++            "ENUM_ENTRY" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.ENUM_ENTRY_ID
++            "CLASS_INITIALIZER" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.CLASS_INITIALIZER_ID
++            "SCRIPT_INITIALIZER" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.SCRIPT_INITIALIZER_ID
++            "SECONDARY_CONSTRUCTOR" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.SECONDARY_CONSTRUCTOR_ID
++            "PRIMARY_CONSTRUCTOR" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.PRIMARY_CONSTRUCTOR_ID
++            "CONTEXT_RECEIVER" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.CONTEXT_RECEIVER_ID
++            "CONTEXT_PARAMETER_LIST" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.CONTEXT_PARAMETER_LIST_ID
++            "TYPE_PARAMETER_LIST" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.TYPE_PARAMETER_LIST_ID
++            "TYPE_PARAMETER" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.TYPE_PARAMETER_ID
++            "SUPER_TYPE_LIST" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.SUPER_TYPE_LIST_ID
++            "DELEGATED_SUPER_TYPE_ENTRY" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.DELEGATED_SUPER_TYPE_ENTRY_ID
++            "SUPER_TYPE_CALL_ENTRY" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.SUPER_TYPE_CALL_ENTRY_ID
++            "SUPER_TYPE_ENTRY" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.SUPER_TYPE_ENTRY_ID
++            "PROPERTY_DELEGATE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.PROPERTY_DELEGATE_ID
++            "CONSTRUCTOR_CALLEE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.CONSTRUCTOR_CALLEE_ID
++            "VALUE_PARAMETER_LIST" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.VALUE_PARAMETER_LIST_ID
++            "VALUE_PARAMETER" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.VALUE_PARAMETER_ID
++            "CLASS_BODY" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.CLASS_BODY_ID
++            "IMPORT_LIST" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.IMPORT_LIST_ID
++            "FILE_ANNOTATION_LIST" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.FILE_ANNOTATION_LIST_ID
++            "IMPORT_DIRECTIVE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.IMPORT_DIRECTIVE_ID
++            "IMPORT_ALIAS" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.IMPORT_ALIAS_ID
++            "MODIFIER_LIST" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.MODIFIER_LIST_ID
++            "ANNOTATION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.ANNOTATION_ID
++            "ANNOTATION_ENTRY" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.ANNOTATION_ENTRY_ID
++            "ANNOTATION_TARGET" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.ANNOTATION_TARGET_ID
++            "TYPE_ARGUMENT_LIST" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.TYPE_ARGUMENT_LIST_ID
++            "VALUE_ARGUMENT_LIST" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.VALUE_ARGUMENT_LIST_ID
++            "VALUE_ARGUMENT" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.VALUE_ARGUMENT_ID
++            "CONTRACT_EFFECT_LIST" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.CONTRACT_EFFECT_LIST_ID
++            "CONTRACT_EFFECT" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.CONTRACT_EFFECT_ID
++            "LAMBDA_ARGUMENT" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.LAMBDA_ARGUMENT_ID
++            "VALUE_ARGUMENT_NAME" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.VALUE_ARGUMENT_NAME_ID
++            "TYPE_REFERENCE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.TYPE_REFERENCE_ID
++            "USER_TYPE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.USER_TYPE_ID
++            "DYNAMIC_TYPE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.DYNAMIC_TYPE_ID
++            "FUNCTION_TYPE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.FUNCTION_TYPE_ID
++            "FUNCTION_TYPE_RECEIVER" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.FUNCTION_TYPE_RECEIVER_ID
++            "NULLABLE_TYPE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.NULLABLE_TYPE_ID
++            "INTERSECTION_TYPE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.INTERSECTION_TYPE_ID
++            "UNION_TYPE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.UNION_TYPE_ID
++            "TYPE_PROJECTION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.TYPE_PROJECTION_ID
++            "PROPERTY_ACCESSOR" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.PROPERTY_ACCESSOR_ID
++            "BACKING_FIELD" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.BACKING_FIELD_ID
++            "INITIALIZER_LIST" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.INITIALIZER_LIST_ID
++            "TYPE_CONSTRAINT_LIST" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.TYPE_CONSTRAINT_LIST_ID
++            "TYPE_CONSTRAINT" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.TYPE_CONSTRAINT_ID
++            "CONSTRUCTOR_DELEGATION_CALL" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.CONSTRUCTOR_DELEGATION_CALL_ID
++            "CONSTRUCTOR_DELEGATION_REFERENCE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.CONSTRUCTOR_DELEGATION_REFERENCE_ID
++            "NULL" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.NULL_ID
++            "BOOLEAN_CONSTANT" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.BOOLEAN_CONSTANT_ID
++            "FLOAT_CONSTANT" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.FLOAT_CONSTANT_ID
++            "CHARACTER_CONSTANT" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.CHARACTER_CONSTANT_ID
++            "INTEGER_CONSTANT" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.INTEGER_CONSTANT_ID
++            "STRING_TEMPLATE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.STRING_TEMPLATE_ID
++            "LONG_STRING_TEMPLATE_ENTRY" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.LONG_STRING_TEMPLATE_ENTRY_ID
++            "SHORT_STRING_TEMPLATE_ENTRY" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.SHORT_STRING_TEMPLATE_ENTRY_ID
++            "LITERAL_STRING_TEMPLATE_ENTRY" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.LITERAL_STRING_TEMPLATE_ENTRY_ID
++            "ESCAPE_STRING_TEMPLATE_ENTRY" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.ESCAPE_STRING_TEMPLATE_ENTRY_ID
++            "STRING_INTERPOLATION_PREFIX" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.STRING_INTERPOLATION_PREFIX_ID
++            "PARENTHESIZED" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.PARENTHESIZED_ID
++            "RETURN" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.RETURN_ID
++            "THROW" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.THROW_ID
++            "CONTINUE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.CONTINUE_ID
++            "BREAK" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.BREAK_ID
++            "IF" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.IF_ID
++            "CONDITION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.CONDITION_ID
++            "THEN" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.THEN_ID
++            "ELSE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.ELSE_ID
++            "TRY" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.TRY_ID
++            "CATCH" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.CATCH_ID
++            "FINALLY" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.FINALLY_ID
++            "FOR" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.FOR_ID
++            "WHILE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.WHILE_ID
++            "DO_WHILE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.DO_WHILE_ID
++            "LOOP_RANGE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.LOOP_RANGE_ID
++            "BODY" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.BODY_ID
++            "BLOCK" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.BLOCK_ID
++            "LAMBDA_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.LAMBDA_EXPRESSION_ID
++            "FUNCTION_LITERAL" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.FUNCTION_LITERAL_ID
++            "ANNOTATED_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.ANNOTATED_EXPRESSION_ID
++            "REFERENCE_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.REFERENCE_EXPRESSION_ID
++            "ENUM_ENTRY_SUPERCLASS_REFERENCE_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.ENUM_ENTRY_SUPERCLASS_REFERENCE_EXPRESSION_ID
++            "OPERATION_REFERENCE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.OPERATION_REFERENCE_ID
++            "LABEL" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.LABEL_ID
++            "LABEL_QUALIFIER" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.LABEL_QUALIFIER_ID
++            "THIS_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.THIS_EXPRESSION_ID
++            "SUPER_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.SUPER_EXPRESSION_ID
++            "BINARY_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.BINARY_EXPRESSION_ID
++            "BINARY_WITH_TYPE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.BINARY_WITH_TYPE_ID
++            "IS_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.IS_EXPRESSION_ID
++            "PREFIX_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.PREFIX_EXPRESSION_ID
++            "POSTFIX_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.POSTFIX_EXPRESSION_ID
++            "LABELED_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.LABELED_EXPRESSION_ID
++            "CALL_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.CALL_EXPRESSION_ID
++            "ARRAY_ACCESS_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.ARRAY_ACCESS_EXPRESSION_ID
++            "INDICES" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.INDICES_ID
++            "DOT_QUALIFIED_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.DOT_QUALIFIED_EXPRESSION_ID
++            "CALLABLE_REFERENCE_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.CALLABLE_REFERENCE_EXPRESSION_ID
++            "CLASS_LITERAL_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.CLASS_LITERAL_EXPRESSION_ID
++            "SAFE_ACCESS_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.SAFE_ACCESS_EXPRESSION_ID
++            "ERROR_SAFE_ACCESS_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.ERROR_SAFE_ACCESS_EXPRESSION_ID
++            "OBJECT_LITERAL" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.OBJECT_LITERAL_ID
++            "WHEN" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.WHEN_ID
++            "WHEN_ENTRY" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.WHEN_ENTRY_ID
++            "WHEN_ENTRY_GUARD" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.WHEN_ENTRY_GUARD_ID
++            "WHEN_CONDITION_IN_RANGE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.WHEN_CONDITION_IN_RANGE_ID
++            "WHEN_CONDITION_IS_PATTERN" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.WHEN_CONDITION_IS_PATTERN_ID
++            "WHEN_CONDITION_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.WHEN_CONDITION_EXPRESSION_ID
++            "COLLECTION_LITERAL_EXPRESSION" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.COLLECTION_LITERAL_EXPRESSION_ID
++            "PACKAGE_DIRECTIVE" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.PACKAGE_DIRECTIVE_ID
++            "SCRIPT" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.SCRIPT_ID
++            "TYPE_CODE_FRAGMENT" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.TYPE_CODE_FRAGMENT_ID
++            "EXPRESSION_CODE_FRAGMENT" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.EXPRESSION_CODE_FRAGMENT_ID
++            "BLOCK_CODE_FRAGMENT" -> org.jetbrains.kotlin.kmp.parser.KtNodeTypes.BLOCK_CODE_FRAGMENT_ID
++            else -> error("Unmapped Kotlin node type: ${it.name}")
++        }
+         if (index > maxIndex) {
+             maxIndex = index
+         }

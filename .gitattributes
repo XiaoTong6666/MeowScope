@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.jar binary
+
+# Keep upstream patch bytes and their required context-line whitespace.
+*.patch -text whitespace=-blank-at-eol

@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(meowscope_startup_fixture LANGUAGES CXX ASM)
+add_library(meowscope_startup_fixture SHARED startup.cpp)
+target_compile_options(meowscope_startup_fixture PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)
+target_link_options(meowscope_startup_fixture PRIVATE -Wl,-z,max-page-size=16384 -Wl,--build-id=sha1)
+add_library(meowscope_syscall_fixture SHARED syscall_fixture.cpp gateway_fixture.S)
+target_compile_options(meowscope_syscall_fixture PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)
+target_link_options(meowscope_syscall_fixture PRIVATE -Wl,-z,max-page-size=16384 -Wl,--build-id=sha1)

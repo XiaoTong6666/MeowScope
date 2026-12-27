@@ -1,0 +1,115 @@
+import java.security.MessageDigest
+
+plugins { alias(libs.plugins.android.application) }
+android {
+    namespace = "io.github.xiaotong6666.meowscope"
+    compileSdk = 37
+    defaultConfig {
+        minSdk = 27
+        applicationId = "io.github.xiaotong6666.meowscope"
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.0.1"
+        testInstrumentationRunner = "io.github.xiaotong6666.meowscope.control.ControlInstrumentation"
+    }
+    buildFeatures { buildConfig = true }
+    packaging { jniLibs { useLegacyPackaging = true } }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+dependencies {
+    implementation(project(":script-runtime"))
+    implementation(project(":script-native"))
+    implementation(project(":lsp-service"))
+    implementation(project(":script-protocol"))
+    implementation(project(":script-lookup"))
+    implementation(project(":script-bundle"))
+    implementation(project(":script-compiler"))
+    compileOnly(project(":lsp-api"))
+    lintChecks(libs.libxposed.lint)
+}
+
+abstract class FixtureAssets : DefaultTask() {
+    @get:InputFile abstract val bundle: RegularFileProperty
+    @get:InputFile abstract val controlBundle: RegularFileProperty
+    @get:InputFile abstract val lookupBundle: RegularFileProperty
+    @get:InputFile abstract val lifecycleBundle: RegularFileProperty
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+    @TaskAction fun copyBundle() {
+        outputDirectory.get().asFile.deleteRecursively()
+        val output = outputDirectory.file("hello-runtime.dexs").get().asFile
+        output.parentFile.mkdirs()
+        bundle.get().asFile.copyTo(output, overwrite = true)
+        controlBundle.get().asFile.copyTo(outputDirectory.file("deployment-hook.dexs").get().asFile, overwrite = true)
+        lookupBundle.get().asFile.copyTo(outputDirectory.file("method-lookup.dexs").get().asFile, overwrite = true)
+        lifecycleBundle.get().asFile.copyTo(outputDirectory.file("hook-lifecycle.dexs").get().asFile, overwrite = true)
+    }
+}
+val fixtureAssets = tasks.register<FixtureAssets>("fixtureAssets") {
+    dependsOn(rootProject.tasks.named("runtimeFixture"), rootProject.tasks.named("hookLifecycleFixture"), rootProject.tasks.named("methodLookupFixture"), rootProject.tasks.named("deploymentFixture"))
+    bundle.set(rootProject.layout.buildDirectory.file("fixture-workspace/build/hello-runtime.dexs"))
+    lifecycleBundle.set(rootProject.layout.buildDirectory.file("hook-lifecycle-fixture-workspace/build/hook-lifecycle.dexs"))
+    controlBundle.set(rootProject.layout.buildDirectory.file("deployment-fixture-workspace/build/deployment-hook.dexs"))
+    lookupBundle.set(rootProject.layout.buildDirectory.file("method-lookup-fixture-workspace/build/method-lookup.dexs"))
+    outputDirectory.set(layout.buildDirectory.dir("generated/runtimeAssets"))
+}
+androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(fixtureAssets, FixtureAssets::outputDirectory)
+}
+
+// Class files are compiler inputs in assets, never D8 program inputs for a user script.
+abstract class CompilerAssets : DefaultTask() {
+    @get:InputFile abstract val androidJar: RegularFileProperty
+    @get:InputFile abstract val scriptApiJar: RegularFileProperty
+    @get:InputFile abstract val lambdaJar: RegularFileProperty
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+    @TaskAction fun copyLibraries() {
+        val target = outputDirectory.dir("compiler").get().asFile
+        target.mkdirs()
+        androidJar.get().asFile.copyTo(target.resolve("android.jar"), overwrite = true)
+        scriptApiJar.get().asFile.copyTo(target.resolve("script-api.jar"), overwrite = true)
+        lambdaJar.get().asFile.copyTo(target.resolve("core-lambda-stubs.jar"), overwrite = true)
+        for (name in listOf("android.jar", "script-api.jar", "core-lambda-stubs.jar")) {
+            val digest = MessageDigest.getInstance("SHA-256")
+            target.resolve(name).inputStream().use { input ->
+                val buffer = ByteArray(8192)
+                var count = input.read(buffer)
+                while (count != -1) { digest.update(buffer, 0, count); count = input.read(buffer) }
+            }
+            target.resolve("$name.sha256").writeText(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) })
+        }
+    }
+}
+val compilerAssets = tasks.register<CompilerAssets>("compilerAssets") {
+    dependsOn(":script-api:compilerJar")
+    val sdk = providers.environmentVariable("ANDROID_HOME").orElse("/opt/android-sdk")
+    lambdaJar.set(layout.file(sdk.map { file("$it/build-tools/35.0.0/core-lambda-stubs.jar") }))
+    androidJar.set(layout.file(sdk.map { file("$it/platforms/android-35/android.jar") }))
+    scriptApiJar.set(project(":script-api").layout.buildDirectory.file("libs/script-api-compiler.jar"))
+    outputDirectory.set(layout.buildDirectory.dir("generated/compilerAssets"))
+}
+androidComponents.onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(compilerAssets, CompilerAssets::outputDirectory)
+}
+
+
+abstract class LspNativeFixtureAssets : DefaultTask() {
+    @get:InputFile abstract val bundle: RegularFileProperty
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+    @TaskAction fun copyBundle() {
+        outputDirectory.get().asFile.deleteRecursively()
+        val output = outputDirectory.file("lsp-native.dexs").get().asFile
+        output.parentFile.mkdirs()
+        bundle.get().asFile.copyTo(output, overwrite = true)
+    }
+}
+val lspNativeFixtureAssets = tasks.register<LspNativeFixtureAssets>("lspNativeFixtureAssets") {
+    dependsOn(rootProject.tasks.named("lspNativeFixture"))
+    bundle.set(rootProject.layout.buildDirectory.file("lsp-native-fixture/lsp-native.dexs"))
+    outputDirectory.set(layout.buildDirectory.dir("generated/lspNativeAssets"))
+}
+androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(lspNativeFixtureAssets, LspNativeFixtureAssets::outputDirectory)
+}

@@ -1,0 +1,64 @@
+diff --git a/lsplant/src/main/jni/art/runtime/class_linker.cxx b/lsplant/src/main/jni/art/runtime/class_linker.cxx
+index afcc619..6c761e1 100644
+--- a/lsplant/src/main/jni/art/runtime/class_linker.cxx
++++ b/lsplant/src/main/jni/art/runtime/class_linker.cxx
+@@ -33,6 +33,9 @@ private:
+     inline static auto art_quick_to_interpreter_bridge_ =
+             "art_quick_to_interpreter_bridge"_sym.as<void(void *)>;
+ 
++    inline static auto art_quick_generic_jni_trampoline_ =
++            "art_quick_generic_jni_trampoline"_sym.as<void()>;
++
+     inline static auto GetOptimizedCodeFor_ =
+         "_ZN3art15instrumentation15Instrumentation19GetOptimizedCodeForEPNS_9ArtMethodE"_sym
+             .as<void *(ArtMethod *)>;
+@@ -239,6 +242,11 @@ private:
+ 
+ public:
+     static bool Init(JNIEnv *env, const HookHandler &handler) {
++        // A copied native ArtMethod is not yet a member of ART's compiled JNI stub map.
++        // Native backups must use ART's generic JNI frame, including under CheckJNI/GC.
++        if (!handler(art_quick_generic_jni_trampoline_)) {
++            LOGW("Generic JNI trampoline unavailable; native method hooks will be rejected");
++        }
+         if (!handler(SetEntryPointsToInterpreter_)) [[likely]] {
+             if (handler(GetOptimizedCodeFor_, GetOptimizedCodeForL_, true)) [[likely]] {
+                 auto obj = JNI_FindClass(env, "java/lang/Object");
+@@ -294,6 +302,12 @@ public:
+         return true;
+     }
+ 
++    static void *NativeBackupEntryPoint() {
++        return art_quick_generic_jni_trampoline_
++                   ? reinterpret_cast<void *>(&art_quick_generic_jni_trampoline_)
++                   : nullptr;
++    }
++
+     [[gnu::always_inline]] static bool SetEntryPointsToInterpreter(ArtMethod *art_method) {
+         if (art_method->IsNative()) {
+             return false;
+diff --git a/lsplant/src/main/jni/lsplant.cc b/lsplant/src/main/jni/lsplant.cc
+index 2cd2229..5fb64fa 100644
+--- a/lsplant/src/main/jni/lsplant.cc
++++ b/lsplant/src/main/jni/lsplant.cc
+@@ -703,6 +703,8 @@ bool DoHook(ArtMethod *target, ArtMethod *hook, ArtMethod *backup) {
+     ScopedGCCriticalSection section(art::Thread::Current(), art::gc::kGcCauseDebugger,
+                                     art::gc::kCollectorTypeDebugger);
+     ScopedSuspendAll suspend("LSPlant Hook", false);
++    // Publish no mutation if the native original cannot be called through a valid ART frame.
++    if (target->IsNative() && !ClassLinker::NativeBackupEntryPoint()) return false;
+     LOGV("Hooking: target = %s(%p), hook = %s(%p), backup = %s(%p)", target->PrettyMethod().c_str(),
+          target, hook->PrettyMethod().c_str(), hook, backup->PrettyMethod().c_str(), backup);
+ 
+@@ -717,6 +719,11 @@ bool DoHook(ArtMethod *target, ArtMethod *hook, ArtMethod *backup) {
+ 
+         target->BackupTo(backup);
+ 
++        // Copying a compiled JNI entry point leaves the backup absent from jni_stubs_map_.
++        // Waiting for JIT GC to move that registration is too late for the first original call.
++        // ART's generic JNI trampoline derives the frame from the native method's signature.
++        if (backup->IsNative()) backup->SetEntryPoint(ClassLinker::NativeBackupEntryPoint());
++
+         target->SetNonCompilable();
+ 
+         target->SetEntryPoint(entrypoint);

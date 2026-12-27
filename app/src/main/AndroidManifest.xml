@@ -1,0 +1,18 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <!-- Arbitrary user-selected scope can include apps without launchers; registration verifies their UID/package. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
+    <queries><intent><action android:name="android.intent.action.MAIN" /></intent></queries>
+    <application android:label="MeowScope" android:allowBackup="false" android:hasCode="true">
+        <provider android:name="io.github.libxposed.service.XposedProvider" tools:node="remove" />
+        <provider android:name="io.github.libxposed.service.AuthenticatedXposedProvider" android:authorities="io.github.xiaotong6666.meowscope.XposedService" android:exported="true" />
+        <provider android:name=".control.ControlProvider" android:authorities="io.github.xiaotong6666.meowscope.control" android:exported="true" android:grantUriPermissions="true" />
+        <activity android:name=".control.ControlActivity" android:exported="true" />
+        <activity android:name=".control.TargetLogsActivity" android:exported="false" />
+        <activity android:name=".control.ObservationActivity" android:exported="false" />
+        <activity android:name=".control.RootTraceActivity" android:exported="false" />
+        <activity android:name=".editor.ScriptEditorActivity" android:exported="false" />
+        <activity android:name=".editor.ScriptLibraryActivity" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity>
+    </application>
+</manifest>

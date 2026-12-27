@@ -1,0 +1,1 @@
+{"pkg":"dartplant-interop","sourceRoot":"src/java","javaVersion":"17","androidSdkVersion":"36","buildToolsVersion":"36.0.0","entryClass":"dev.dartplant.integration.DartPlantModule","entryMethod":"onStart","namePOC":"DartPlant standard LSP entry probe","authorPOC":"meowscope","signBundles":false}

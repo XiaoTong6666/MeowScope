@@ -1,0 +1,6 @@
+{
+  "pkg": "hook-lifecycle", "sourceRoot": "src/java", "javaVersion": "17",
+  "androidSdkVersion": "36", "buildToolsVersion": "36.0.0",
+  "entryClass": "payload.LifecycleScript", "entryMethod": "onStart",
+  "namePOC": "meowscope HOOK_LIFECYCLE lifecycle fixture", "authorPOC": "meowscope", "signBundles": false
+}

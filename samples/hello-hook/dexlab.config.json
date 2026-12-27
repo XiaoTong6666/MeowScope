@@ -1,0 +1,12 @@
+{
+  "pkg": "hello-runtime",
+  "sourceRoot": "src/java",
+  "javaVersion": "17",
+  "androidSdkVersion": "36",
+  "buildToolsVersion": "36.0.0",
+  "entryClass": "payload.HelloScript",
+  "entryMethod": "onStart",
+  "namePOC": "meowscope RUNTIME fixture",
+  "authorPOC": "meowscope",
+  "signBundles": false
+}

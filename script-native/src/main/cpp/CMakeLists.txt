@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22)
+project(meowscope_lsp_host LANGUAGES CXX)
+add_library(meowscope_native SHARED lsp_native_host.cpp)
+target_compile_features(meowscope_native PRIVATE cxx_std_17)
+target_compile_options(meowscope_native PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)
+target_link_options(meowscope_native PRIVATE -Wl,-z,max-page-size=16384 -Wl,--exclude-libs,ALL -Wl,-z,nodelete)
+target_link_libraries(meowscope_native PRIVATE log dl)
