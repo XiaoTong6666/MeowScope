@@ -27,7 +27,7 @@ public final class IdleDocumentProvider extends ContentProvider {
     public Cursor query(Uri uri, String[] projection, String selection, String[] args, String order) {
         authorize();
         MatrixCursor result = new MatrixCursor(new String[] {OpenableColumns.DISPLAY_NAME});
-        result.addRow(new Object[] {"blocked.dexs"});
+        result.addRow(new Object[] {"/native".equals(uri.getPath()) ? "libblocked.so" : "blocked.dexs"});
         return result;
     }
 

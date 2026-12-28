@@ -1,17 +1,93 @@
 'use strict';
-const {spawnSync} = require('child_process');
+const fs = require('fs'), path = require('path');
 const {runSecondaryFixture} = require('./secondary-fixture.cjs');
-const [root, sdk, serial, cli] = process.argv.slice(2);
+const {checkedAdb} = require('./adb-test-transport.cjs');
+const [root, sdk, serial, cli, mode = 'java'] = process.argv.slice(2);
+if (!['java', 'kotlin', 'compiler', 'native', 'native-compiler', 'native-source', 'library'].includes(mode)) throw new Error('Invalid editor test mode');
 const report = process.env.MEOWSCOPE_EDITOR_REPORT || serial.replace(/[^A-Za-z0-9_.-]/g,'_');
+const reportDirectory = {
+  java: 'editor-device', kotlin: 'kotlin-editor-device', compiler: 'compiler-device',
+  native: 'native-editor-device', 'native-compiler': 'native-compiler-device', 'native-source': 'native-source-editor-device',
+  library: 'script-library-device',
+}[mode];
+if (!/^[A-Za-z0-9_.-]+$/.test(report)) throw new Error('Invalid report name');
 
-runSecondaryFixture(
-  {root, sdk, serial, cli, report, reportDirectory: 'editor-device'},
-  (adb, serial, args, options) => spawnSync(adb, ['-s', serial, ...args], options),
+function recovery({instrument}, prefix = 'compiler-') {
+  const directory = path.join(root, 'build/reports', reportDirectory);
+  fs.mkdirSync(directory, {recursive: true});
+  const seed = instrument(prefix + 'recovery-seed');
+  fs.writeFileSync(path.join(directory, report + '-controller-death.txt'), seed);
+  if (!seed.includes('COMPILER RECOVERY ARMED') || seed.includes('DEPLOYMENT FAIL'))
+    throw new Error('Controller recovery did not reach its termination signal');
+  const text = instrument(prefix + 'recovery-check');
+  if (!text.includes('COMPILER PASS phase=' + prefix + 'recovery-check') || text.includes('FAIL'))
+    throw new Error('Controller/compiler recovery failed');
+}
+
+function compilerProcesses(environment, nativeCode = false) {
+  const phase = nativeCode ? 'compiler-native' : 'compiler-processes';
+  const text = environment.instrument(phase, [], 600000);
+  if (!text.includes('COMPILER PASS phase=' + phase) || text.includes('FAIL'))
+    throw new Error('Compiler process acceptance failed');
+  recovery(environment, nativeCode ? 'compiler-native-' : 'compiler-');
+}
+
+if (mode === 'compiler' || mode === 'native-compiler' || mode === 'library') {
+  // Compiler acceptance needs neither an enabled LSP module nor an injected target.
+  const modulePkg = 'io.github.xiaotong6666.meowscope', transcript = [];
+  const run = (args, timeout = 180000) => {
+    const result = checkedAdb(path.join(sdk, 'platform-tools/adb'), serial, args, {encoding: 'utf8', timeout});
+    const text = (result.stdout || '') + (result.stderr || '');
+    transcript.push(text); process.stdout.write(text);
+    if (result.error || result.status !== 0) throw new Error(result.error?.message || 'adb failed: ' + result.status);
+    return text;
+  };
+  try {
+    for (const apk of ['app/build/outputs/apk/debug/app-debug.apk', 'app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk'])
+      run(['install', '-r', path.join(root, apk)]);
+    const instrument = (phase, extras = [], timeout = 240000) => run(['shell', 'am', 'instrument', '-w', '-e', 'phase', phase,
+      ...extras, `${modulePkg}.test/${modulePkg}.control.ControlInstrumentation`], timeout);
+    if (mode === 'library') {
+      for (const phase of ['editor-library', 'editor-library-reconnect']) {
+        const text = instrument(phase);
+        if (!text.includes('EDITOR PASS phase=' + phase) || text.includes('FAIL'))
+          throw new Error('Script library management acceptance failed: ' + phase);
+        if (phase === 'editor-library') run(['shell', 'am', 'force-stop', modulePkg]);
+      }
+    } else compilerProcesses({run, instrument, modulePkg}, mode === 'native-compiler');
+  } catch (failure) { transcript.push(String(failure)); console.error(failure.message); process.exitCode = 1; }
+  finally {
+    const directory = path.join(root, 'build/reports', reportDirectory);
+    fs.mkdirSync(directory, {recursive: true});
+    fs.writeFileSync(path.join(directory, report + '.txt'), transcript.join('\n'));
+  }
+} else runSecondaryFixture(
+  {root, sdk, serial, cli, report, reportDirectory},
+  checkedAdb,
   ({run, instrument, modulePkg, target}) => {
-    for (const phase of ['editor-seed','editor-reconnect']) {
+    if (mode === 'native' || mode === 'native-source') {
+      const phases = mode === 'native' ? ['editor-native', 'editor-kotlin-native'] : ['editor-c-source', 'editor-cpp-source'];
+      for (const phase of phases) {
+        // Some OEMs block a cold test APK from being started by another app. Shell starts only
+        // our document fixtures; both providers must still reject access from the shell UID.
+        for (const document of mode === 'native' ? ['native-document/invalid/libbroken.so', 'idle-document/native'] : []) {
+          const denied = run(['shell', 'content', 'query', '--uri', `content://${modulePkg}.test.${document}`]);
+          if (!denied.includes('SecurityException: Controller only'))
+            throw new Error('Document provider fixture authorization did not reject shell');
+        }
+        run(['shell', 'am', 'force-stop', target]);
+        run(['shell', 'am', 'start', '-W', '-n', `${target}/.SecondaryActivity`]);
+        const text = instrument(phase, [], 300000);
+        if (!text.includes('EDITOR PASS phase=' + phase) || text.includes('FAIL')) throw new Error(phase + ' failed');
+      }
+      return;
+    }
+    const prefix = mode === 'kotlin' ? 'editor-kotlin-' : 'editor-';
+    for (const phase of [prefix + 'seed', prefix + 'reconnect']) {
       const text = instrument(phase);
       if (!text.includes('EDITOR PASS phase=' + phase) || text.includes('FAIL')) throw new Error(phase + ' failed');
-      if (phase === 'editor-seed') run(['shell','am','force-stop',modulePkg]);
+      if (phase === prefix + 'seed') run(['shell','am','force-stop',modulePkg]);
     }
+    if (mode === 'kotlin') compilerProcesses({run, instrument, modulePkg});
   }
 );

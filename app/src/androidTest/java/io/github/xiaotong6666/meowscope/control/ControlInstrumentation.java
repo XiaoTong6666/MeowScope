@@ -738,6 +738,12 @@ public final class ControlInstrumentation extends Instrumentation {
                 finish(Activity.RESULT_OK, RuntimeStabilityHarness.run(this, phase));
                 return;
             }
+            if (phase.startsWith("compiler-")) {
+                finish(
+                        Activity.RESULT_OK,
+                        io.github.xiaotong6666.meowscope.editor.CompilerProcessHarness.run(this, phase));
+                return;
+            }
             if (phase.startsWith("editor-")) {
                 finish(Activity.RESULT_OK, EditorWorkflowHarness.run(this, phase));
                 return;

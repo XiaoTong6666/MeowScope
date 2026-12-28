@@ -11,10 +11,10 @@ dependencies {
 }
 
 tasks.test {
-    // Released R8 8.5.35 has an internal sub-timing assertion failure with -ea.
-    // Match ART/CLI defaults for this dependency; project and JUnit assertions remain enabled.
+    // Match ART/CLI assertion defaults for D8; project and JUnit assertions remain enabled.
     jvmArgs("-da:com.android.tools.r8...")
-    dependsOn(":script-api:compilerJar")
+    dependsOn(":script-api:compilerJar", rootProject.tasks.named("kotlinCompilerAssets"))
+    systemProperty("compiler.kotlinHome", rootProject.layout.buildDirectory.dir("kotlin-compiler").get().asFile.absolutePath)
     val sdk = providers.environmentVariable("ANDROID_HOME").orElse("/opt/android-sdk").get()
     val androidJar = file("$sdk/platforms/android-35/android.jar")
     val lambdaJar = file("$sdk/build-tools/35.0.0/core-lambda-stubs.jar")

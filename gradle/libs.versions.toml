@@ -12,9 +12,10 @@ libxposed-annotation = "1.0.0"
 libxposed-lint = "1.0.0"
 lint-tests = "32.5.3"
 ecj = "3.38.0"
-r8 = "8.5.35"
+r8 = "9.6.3"
 
 [libraries]
+kotlin-stdlib = { module = "org.jetbrains.kotlin:kotlin-stdlib", version.ref = "kotlin" }
 json = { module = "org.json:json", version.ref = "json" }
 junit = { module = "junit:junit", version.ref = "junit" }
 androidx-annotation = { module = "androidx.annotation:annotation", version.ref = "androidx-annotation" }

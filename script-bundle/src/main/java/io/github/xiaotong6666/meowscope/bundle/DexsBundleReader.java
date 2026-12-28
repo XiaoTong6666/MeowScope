@@ -13,7 +13,7 @@ import org.json.JSONObject;
 public final class DexsBundleReader {
     public static final int MAX_DEX_ENTRY_BYTES = 64 * 1024 * 1024;
     public static final int MAX_BUNDLE_BYTES = 64 * 1024 * 1024;
-    private static final String NATIVE_LIBRARY_PATH = "lib/(arm64-v8a|x86_64)/lib[A-Za-z0-9_.-]{1,96}\\.so";
+    private static final String NATIVE_LIBRARY_PATH = "lib/(arm64-v8a|x86_64)/" + NativeLibraryFile.NAME_PATTERN;
 
     public interface Trust {
         boolean allowUnsigned();
@@ -123,7 +123,8 @@ public final class DexsBundleReader {
             return List.of();
         }
         JSONArray files = config.getJSONArray("nativeFiles");
-        if (files.length() < 1 || files.length() > 64) throw new IOException("Native library count");
+        if (files.length() < 1 || files.length() > NativeLibraryFile.MAX_COUNT)
+            throw new IOException("Native library count");
         byte[] manifest = entries.remove("META-INF/xposed/native_init.list");
         if (manifest == null
                 || manifest.length > 4096
@@ -131,7 +132,7 @@ public final class DexsBundleReader {
             throw new IOException("Native entry manifest integrity failure");
         Set<String> names = new HashSet<>();
         for (String line : new String(manifest, StandardCharsets.US_ASCII).split("\\n")) {
-            if (!line.matches("lib[A-Za-z0-9_.-]{1,96}\\.so") || !names.add(line))
+            if (!line.matches(NativeLibraryFile.NAME_PATTERN) || !names.add(line))
                 throw new IOException("Invalid or duplicate native entry");
         }
         if (names.isEmpty()) throw new IOException("Empty native entry manifest");
@@ -148,14 +149,7 @@ public final class DexsBundleReader {
                     || !BundleSigner.sha256Hex(bytes).equals(digest))
                 throw new IOException("Native library integrity failure: " + path);
             String[] parts = path.split("/");
-            ByteBuffer header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-            int machine = parts[1].equals("arm64-v8a") ? 183 : 62;
-            if (bytes.length < 64
-                    || header.getInt(0) != 0x464c457f
-                    || bytes[4] != 2
-                    || bytes[5] != 1
-                    || header.getShort(16) != 3
-                    || header.getShort(18) != machine) throw new IOException("Native ELF ABI mismatch: " + path);
+            NativeLibraryFile.validateElf(bytes, parts[1], path);
             if (names.contains(parts[2])) found.add(parts[2]);
             result.add(new NativeLibraryFile(parts[1], parts[2], digest, names.contains(parts[2]), bytes));
         }

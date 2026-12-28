@@ -1,11 +1,14 @@
 package io.github.xiaotong6666.meowscope.editor;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
 import android.os.Build;
 import android.view.View;
 import android.widget.*;
+import io.github.xiaotong6666.meowscope.control.ControlActivity;
 
-/** Small shared layout helper for the controller pages. */
+/** Shared views and document actions for the controller pages. */
 public final class EditorViews {
     private EditorViews() {}
 
@@ -51,5 +54,39 @@ public final class EditorViews {
         view.setText(text);
         column.addView(view);
         return view;
+    }
+
+    public static void confirmDelete(Activity activity, ScriptLibrary.Document document, Runnable deleted) {
+        boolean deployed = ScriptLibrary.get(activity).hasDeploymentRecord(document.id);
+        String message = "删除「" + document.title + "」的本地源码、编译产物和原生库附件？此操作无法撤销。";
+        if (CompilationManager.get(activity).owns(document.id)) message += "\n\n正在进行的编译也会取消。";
+        if (deployed) message += "\n\n删除本地文件不会停止已部署的脚本或停用启动配置。删除后仍可从脚本库的“已删除源码的部署记录”进入管理，也可现在处理。";
+        AlertDialog.Builder dialog = new AlertDialog.Builder(activity)
+                .setTitle("删除脚本？")
+                .setMessage(message)
+                .setNegativeButton("取消", null)
+                .setPositiveButton(deployed ? "删除本地文件" : "删除", (confirmation, which) -> {
+                    try {
+                        var compiler = CompilationManager.get(activity);
+                        synchronized (compiler) {
+                            // Compiler input lives in a separate workspace; cancel fences its later publication.
+                            if (compiler.owns(document.id) && !compiler.cancel(document.id))
+                                throw new IllegalStateException("编译结果正在保存，请稍后再删除。");
+                            ScriptLibrary.get(activity).delete(document.id);
+                        }
+                        Toast.makeText(activity, "已删除「" + document.title + "」", Toast.LENGTH_SHORT)
+                                .show();
+                        deleted.run();
+                    } catch (Exception failure) {
+                        Toast.makeText(activity, "删除未完成：" + failure.getMessage(), Toast.LENGTH_LONG)
+                                .show();
+                    }
+                });
+        if (deployed)
+            dialog.setNeutralButton(
+                    "管理部署",
+                    (confirmation, which) -> activity.startActivity(
+                            new Intent(activity, ControlActivity.class).putExtra("documentId", document.id)));
+        dialog.show();
     }
 }

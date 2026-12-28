@@ -10,6 +10,9 @@ import android.net.Uri;
 import android.os.*;
 import android.system.*;
 import android.widget.*;
+import io.github.xiaotong6666.meowscope.editor.DocumentImport;
+import io.github.xiaotong6666.meowscope.editor.DocumentImport.ImportCancellation;
+import io.github.xiaotong6666.meowscope.editor.DocumentImport.PollingDocumentInputStream;
 import io.github.xiaotong6666.meowscope.editor.EditorViews;
 import io.github.xiaotong6666.meowscope.editor.ScriptLibrary;
 import io.github.xiaotong6666.meowscope.protocol.*;
@@ -17,7 +20,6 @@ import java.io.*;
 import java.lang.ref.WeakReference;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /** Shared DEPLOYMENT transport controls for private source documents and imported bundles. */
 public final class ControlActivity extends Activity {
@@ -31,7 +33,9 @@ public final class ControlActivity extends Activity {
     private ScriptLibrary.Document document;
 
     private android.content.SharedPreferences storage() {
-        return getSharedPreferences(documentId == null ? "ui-control" : "ui-control-" + documentId, 0);
+        return documentId == null
+                ? getSharedPreferences("ui-control", 0)
+                : ScriptLibrary.get(this).deploymentState(documentId);
     }
 
     private Bundle importedArtifact, pending;
@@ -52,31 +56,6 @@ public final class ControlActivity extends Activity {
     private ImportJob importing;
     private Button cancelImport;
     private static final Handler IMPORT_UI = new Handler(Looper.getMainLooper());
-    // A non-cooperative remote query must not create one leaked thread/Activity per retry.
-    private static final ThreadPoolExecutor IMPORTS = new ThreadPoolExecutor(
-            1,
-            1,
-            0,
-            TimeUnit.MILLISECONDS,
-            new SynchronousQueue<>(),
-            runnable -> {
-                Thread thread = new Thread(runnable, "meowscope-document-import");
-                thread.setDaemon(true);
-                return thread;
-            },
-            new ThreadPoolExecutor.AbortPolicy());
-    private static final ThreadPoolExecutor IMPORT_CANCELLATIONS = new ThreadPoolExecutor(
-            1,
-            1,
-            0,
-            TimeUnit.MILLISECONDS,
-            new ArrayBlockingQueue<>(1),
-            runnable -> {
-                Thread thread = new Thread(runnable, "meowscope-document-cancel");
-                thread.setDaemon(true);
-                return thread;
-            },
-            new ThreadPoolExecutor.AbortPolicy());
 
     private interface Work {
         String run() throws Exception;
@@ -90,7 +69,8 @@ public final class ControlActivity extends Activity {
             actionBusy = true;
             uiEpoch++;
             packageInput = packageName.getText().toString().trim();
-            scriptInput = document == null ? scriptName.getText().toString().trim() : document.scriptId();
+            scriptInput =
+                    documentId == null ? scriptName.getText().toString().trim() : ScriptLibrary.scriptId(documentId);
             int position = targetPicker.getSelectedItemPosition();
             selection = position >= 0 && position < targets.size() ? new Bundle(targets.get(position)) : null;
             startupMode = deployMode.getSelectedItemPosition() != 0;
@@ -121,7 +101,7 @@ public final class ControlActivity extends Activity {
                     layout.setEnabled(true);
                     for (int i = 0; i < layout.getChildCount(); i++)
                         layout.getChildAt(i).setEnabled(true);
-                    if (document != null) scriptName.setEnabled(false);
+                    if (documentId != null) scriptName.setEnabled(false);
                     if (cancelImport != null)
                         cancelImport.setEnabled(importing != null && !importing.cancellation.canceled());
                 });
@@ -141,9 +121,17 @@ public final class ControlActivity extends Activity {
                             | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                             | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         documentId = getIntent().getStringExtra("documentId");
+        String documentTitle = null;
         if (documentId != null) {
             try {
-                document = ScriptLibrary.get(this).load(documentId);
+                var library = ScriptLibrary.get(this);
+                try {
+                    document = library.load(documentId);
+                    documentTitle = document.title;
+                } catch (FileNotFoundException missing) {
+                    documentTitle = library.deletedDeployments().get(documentId);
+                    if (documentTitle == null) throw missing;
+                }
             } catch (Exception invalid) {
                 Toast.makeText(this, "无法打开脚本：" + invalid.getMessage(), Toast.LENGTH_LONG)
                         .show();
@@ -161,12 +149,15 @@ public final class ControlActivity extends Activity {
         layout.addView(packageName);
         scriptName = new EditText(this);
         scriptName.setHint("脚本 ID");
+        scriptName.setTag("script-id");
         scriptName.setSingleLine(true);
         scriptName.setText(
-                document == null ? storage.getString("selectedScriptId", "deployment") : document.scriptId());
-        if (document != null) {
+                documentId == null
+                        ? storage.getString("selectedScriptId", "deployment")
+                        : ScriptLibrary.scriptId(documentId));
+        if (documentId != null) {
             scriptName.setEnabled(false);
-            setTitle(document.title);
+            setTitle(documentTitle);
         }
         layout.addView(scriptName);
         output = new TextView(this);
@@ -176,7 +167,14 @@ public final class ControlActivity extends Activity {
         deployMode.setAdapter(new ArrayAdapter<>(
                 this, android.R.layout.simple_spinner_dropdown_item, new String[] {"立即生效", "下次启动生效", "发布并结束所选进程（下次启动加载）"
                 }));
+        deployMode.setTag("deployment-mode");
+        if (document != null && (document.language.nativeCode() || !document.nativeLibraries.isEmpty()))
+            deployMode.setSelection(1);
         layout.addView(deployMode);
+        if (documentId != null && document == null) deployMode.setVisibility(android.view.View.GONE);
+        EditorViews.text(
+                layout,
+                "C/C++ 原生模块：需要早加载时选择“下次启动生效”。更新 .so 后选择“发布并结束所选进程”，再重新打开目标。\n" + "停止脚本不卸载原生库；已打包的原生模块可从下方 .dexs 入口导入。");
         startupProcess = new EditText(this);
         startupProcess.setHint("启动进程名（留空使用包名，* 表示所有进程）");
         startupProcess.setSingleLine(true);
@@ -186,17 +184,22 @@ public final class ControlActivity extends Activity {
             "Application 创建前（默认）", "Factory 创建前（高级，API 29+）"
         }));
         layout.addView(startupStage);
+        if (documentId != null && document == null) startupStage.setVisibility(android.view.View.GONE);
         addTargetActions(layout);
         artifactInfo = new TextView(this);
         artifactInfo.setText(
                 document != null
-                        ? "源码脚本：" + document.title + "\n部署时将校验当前源码及编译产物。"
-                        : importedArtifact == null ? "尚未选择外部 .dexs 脚本" : "所选脚本：" + importedName);
+                        ? "源码脚本：" + document.title + "\n原生库："
+                                + (document.nativeLibraries.size() + (document.language.nativeCode() ? 1 : 0))
+                                + " 个；部署时将校验源码、原生库配置及编译产物。"
+                        : documentId != null
+                                ? "部署记录：" + documentTitle + "\n本地源码已删除。仍可查询和停止已有会话，或停用启动配置；此页不再部署新的脚本。"
+                                : importedArtifact == null ? "尚未选择外部 .dexs 脚本" : "所选脚本：" + importedName);
         layout.addView(artifactInfo);
         Button choose = new Button(this);
         choose.setText("选择预编译 .dexs 脚本");
         layout.addView(choose);
-        if (document != null) choose.setVisibility(android.view.View.GONE);
+        if (documentId != null) choose.setVisibility(android.view.View.GONE);
         choose.setOnClickListener(v -> {
             try {
                 startActivityForResult(
@@ -212,7 +215,7 @@ public final class ControlActivity extends Activity {
         cancelImport.setText("取消文件导入");
         cancelImport.setEnabled(false);
         layout.addView(cancelImport);
-        if (document != null) cancelImport.setVisibility(android.view.View.GONE);
+        if (documentId != null) cancelImport.setVisibility(android.view.View.GONE);
         cancelImport.setOnClickListener(view -> {
             ImportJob job = importing;
             if (job == null) return;
@@ -326,19 +329,22 @@ public final class ControlActivity extends Activity {
     }
 
     private void addScriptActions(LinearLayout layout) {
-        action(layout, "部署所选脚本", () -> {
-            if (document != null) {
-                if (pending != null) return "上次操作尚未确认，请先查询本次脚本状态。";
-                Bundle compiled;
-                try (InputStream input = ScriptLibrary.get(this).openCompiled(documentId)) {
-                    compiled = ControlState.get(this).stage(input);
+        if (documentId == null || document != null)
+            action(layout, "部署所选脚本", () -> {
+                if (document != null) {
+                    if (pending != null) return "上次操作尚未确认，请先查询本次脚本状态。";
+                    // Save navigation before staging: deletion can race the first remote deployment.
+                    ScriptLibrary.get(this).rememberDeployment(documentId);
+                    Bundle compiled;
+                    try (InputStream input = ScriptLibrary.get(this).openCompiled(documentId)) {
+                        compiled = ControlState.get(this).stage(input);
+                    }
+                    return deploySelected(compiled);
                 }
-                return deploySelected(compiled);
-            }
-            if (importedArtifact == null) return "请先选择预编译 .dexs 脚本。";
-            return deploySelected(new Bundle(importedArtifact));
-        });
-        if (io.github.xiaotong6666.meowscope.BuildConfig.DEBUG && document == null)
+                if (importedArtifact == null) return "请先选择预编译 .dexs 脚本。";
+                return deploySelected(new Bundle(importedArtifact));
+            });
+        if (io.github.xiaotong6666.meowscope.BuildConfig.DEBUG && documentId == null)
             action(layout, "部署内置测试脚本", () -> {
                 if (!"io.github.xiaotong6666.meowscope.testtarget"
                         .equals(selected().getString("package"))) return "内置示例仅适用于 meowscope 测试目标；其他目标请选择相应的 .dexs 脚本。";
@@ -632,6 +638,7 @@ public final class ControlActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (documentId != null) return;
         if (request != OPEN_BUNDLE || result != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         if (!"content".equals(uri.getScheme())) {
@@ -647,7 +654,7 @@ public final class ControlActivity extends Activity {
         setImportControls(true);
         output.setText("正在上传所选脚本，尚未部署…");
         try {
-            IMPORTS.execute(job);
+            DocumentImport.execute(job);
         } catch (RejectedExecutionException busy) {
             importing = null;
             setImportControls(false);
@@ -659,179 +666,6 @@ public final class ControlActivity extends Activity {
         for (int i = 0; i < controls.getChildCount(); i++)
             controls.getChildAt(i).setEnabled(!busy);
         cancelImport.setEnabled(busy);
-    }
-
-    /** Cancellation remains independent of Activity and does not close an fd from under a native read. */
-    static final class ImportCancellation {
-        private static final int READING = 0, CANCELED = 1, SAVING = 2, DONE = 3;
-        private final AtomicInteger phase = new AtomicInteger(READING);
-        final CancellationSignal signal = new CancellationSignal();
-
-        boolean cancel() {
-            if (phase.get() == CANCELED) return true;
-            if (!phase.compareAndSet(READING, CANCELED)) return false;
-            try {
-                IMPORT_CANCELLATIONS.execute(() -> {
-                    try {
-                        signal.cancel();
-                    } catch (RuntimeException ignored) {
-                    }
-                });
-            } catch (RejectedExecutionException busy) {
-                // Local poll/read cancellation still applies. Remote provider cancellation is cooperative only.
-            }
-            return true;
-        }
-
-        void check() {
-            if (phase.get() == CANCELED) throw new OperationCanceledException("Document import canceled");
-        }
-
-        void saving() {
-            if (!phase.compareAndSet(READING, SAVING)) throw new OperationCanceledException("Document import canceled");
-        }
-
-        void done() {
-            phase.compareAndSet(SAVING, DONE);
-            phase.compareAndSet(READING, DONE);
-        }
-
-        boolean canceled() {
-            return phase.get() == CANCELED;
-        }
-    }
-
-    /** Owns the AFD on the reading thread. Nonblocking reads + finite poll cancel a still-open pipe. */
-    static final class PollingDocumentInputStream extends InputStream {
-        private final AssetFileDescriptor asset;
-        private final FileDescriptor descriptor;
-        private final boolean reopened;
-        private final ImportCancellation cancellation;
-        private long remaining;
-        private boolean closed, eof;
-
-        static PollingDocumentInputStream take(AssetFileDescriptor asset, ImportCancellation cancellation)
-                throws IOException {
-            try {
-                return new PollingDocumentInputStream(asset, cancellation);
-            } catch (IOException | RuntimeException | Error failure) {
-                try {
-                    asset.close();
-                } catch (IOException cleanup) {
-                    failure.addSuppressed(cleanup);
-                }
-                throw failure;
-            }
-        }
-
-        private PollingDocumentInputStream(AssetFileDescriptor asset, ImportCancellation cancellation)
-                throws IOException {
-            this.asset = asset;
-            this.cancellation = cancellation;
-            cancellation.check();
-            remaining = asset.getDeclaredLength();
-            if (remaining > MAX_UPLOAD) throw new IOException("Upload exceeds 8 MiB");
-            FileDescriptor reading = asset.getFileDescriptor();
-            boolean separate = false;
-            try {
-                if (Build.VERSION.SDK_INT >= 30) {
-                    int flags = Os.fcntlInt(reading, OsConstants.F_GETFL, 0);
-                    Os.fcntlInt(reading, OsConstants.F_SETFL, flags | OsConstants.O_NONBLOCK);
-                } else {
-                    // Public API 21 path. Reject descriptors (for example sockets) which cannot be reopened;
-                    // never silently fall back to an uncancellable blocking read on older Android.
-                    reading = Os.open(
-                            "/proc/self/fd/" + asset.getParcelFileDescriptor().getFd(),
-                            OsConstants.O_RDONLY | OsConstants.O_NONBLOCK | OsConstants.O_CLOEXEC,
-                            0);
-                    separate = true;
-                }
-                try {
-                    Os.lseek(reading, asset.getStartOffset(), OsConstants.SEEK_SET);
-                } catch (ErrnoException notSeekable) {
-                    if (asset.getStartOffset() != 0 || notSeekable.errno != OsConstants.ESPIPE) throw notSeekable;
-                }
-            } catch (ErrnoException failure) {
-                if (separate)
-                    try {
-                        Os.close(reading);
-                    } catch (ErrnoException cleanup) {
-                        failure.addSuppressed(cleanup);
-                    }
-                throw new IOException("Cannot prepare nonblocking document descriptor", failure);
-            }
-            descriptor = reading;
-            reopened = separate;
-        }
-
-        @Override
-        public int read() throws IOException {
-            byte[] one = new byte[1];
-            int count = read(one, 0, 1);
-            return count < 0 ? -1 : one[0] & 0xff;
-        }
-
-        @Override
-        public int read(byte[] bytes, int offset, int count) throws IOException {
-            if (offset < 0 || count < 0 || offset > bytes.length - count) throw new IndexOutOfBoundsException();
-            if (count == 0) return 0;
-            if (eof) return -1;
-            if (closed) throw new IOException("Document stream closed");
-            cancellation.check();
-            if (remaining == 0) return finish();
-            StructPollfd poll = new StructPollfd();
-            poll.fd = descriptor;
-            poll.events = (short) (OsConstants.POLLIN | OsConstants.POLLHUP | OsConstants.POLLERR);
-            while (true) {
-                cancellation.check();
-                try {
-                    if (Os.poll(new StructPollfd[] {poll}, 100) == 0) continue;
-                    if ((poll.revents & (OsConstants.POLLNVAL | OsConstants.POLLERR)) != 0)
-                        throw new IOException("Document descriptor failed");
-                    cancellation.check();
-                    int length = remaining < 0 ? count : (int) Math.min(count, remaining);
-                    int read = Os.read(descriptor, bytes, offset, length);
-                    if (read == 0) return finish();
-                    if (remaining > 0) remaining -= read;
-                    return read;
-                } catch (ErrnoException failure) {
-                    if (failure.errno == OsConstants.EAGAIN || failure.errno == OsConstants.EINTR) continue;
-                    throw new IOException("Document read failed", failure);
-                }
-            }
-        }
-
-        private int finish() throws IOException {
-            eof = true;
-            try {
-                ParcelFileDescriptor descriptor = asset.getParcelFileDescriptor();
-                if (descriptor.canDetectErrors()) descriptor.checkError();
-                return -1;
-            } finally {
-                close();
-            }
-        }
-
-        @Override
-        public void close() throws IOException {
-            if (closed) return;
-            closed = true;
-            IOException failure = null;
-            if (reopened) {
-                try {
-                    Os.close(descriptor);
-                } catch (ErrnoException error) {
-                    failure = new IOException("Cannot close document read descriptor", error);
-                }
-            }
-            try {
-                asset.close();
-            } catch (IOException error) {
-                if (failure == null) failure = error;
-                else failure.addSuppressed(error);
-            }
-            if (failure != null) throw failure;
-        }
     }
 
     /** Only the application context is strong. A blocked provider cannot retain a destroyed Activity. */

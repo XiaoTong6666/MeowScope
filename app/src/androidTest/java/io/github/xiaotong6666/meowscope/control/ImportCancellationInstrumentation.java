@@ -324,8 +324,15 @@ public final class ImportCancellationInstrumentation {
             result.putString("stream", "DEPLOYMENT OBSERVE PASS value=" + value.getString("value") + "\n");
         } else {
             ClassLoader loader = ControlActivity.class.getClassLoader();
-            cancellationType = Class.forName(ControlActivity.class.getName() + "$ImportCancellation", true, loader);
-            readerType = Class.forName(ControlActivity.class.getName() + "$PollingDocumentInputStream", true, loader);
+            cancellationType = Class.forName(
+                    io.github.xiaotong6666.meowscope.editor.DocumentImport.class.getName() + "$ImportCancellation",
+                    true,
+                    loader);
+            readerType = Class.forName(
+                    io.github.xiaotong6666.meowscope.editor.DocumentImport.class.getName()
+                            + "$PollingDocumentInputStream",
+                    true,
+                    loader);
             group("pipe", this::blockedPipe);
             group("pre-cancel", this::canceledBeforeTake);
             group("slice", this::assetWindow);

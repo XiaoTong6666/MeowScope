@@ -10,13 +10,13 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
-public class JavaScriptCompilerTest {
+public class ScriptCompilerTest {
     @Rule
     public TemporaryFolder temporary = new TemporaryFolder();
 
-    private JavaScriptCompiler.Result compile(String source, boolean canceled) throws Exception {
+    private ScriptCompiler.Result compile(String source, boolean canceled) throws Exception {
         File work = temporary.newFolder();
-        return new JavaScriptCompiler()
+        return new ScriptCompiler()
                 .compile(
                         "scripts.Example",
                         source,
@@ -124,7 +124,7 @@ public class JavaScriptCompilerTest {
 
     @Test(expected = IllegalArgumentException.class)
     public void validationHelperCannotBeUserEntry() {
-        JavaScriptCompiler.validateInput("meowscope.compiler.validation.EntryContract", "class EntryContract {}");
+        ScriptCompiler.validateInput("meowscope.compiler.validation.EntryContract", "class EntryContract {}");
     }
 
     @Test
@@ -136,16 +136,14 @@ public class JavaScriptCompilerTest {
 
     @Test
     public void revisionBindsEntryAndSource() {
-        assertNotEquals(
-                JavaScriptCompiler.revision("scripts.A", "hello"), JavaScriptCompiler.revision("scripts.B", "hello"));
-        assertNotEquals(
-                JavaScriptCompiler.revision("scripts.A", "hello"), JavaScriptCompiler.revision("scripts.A", "bye"));
+        assertNotEquals(ScriptCompiler.revision("scripts.A", "hello"), ScriptCompiler.revision("scripts.B", "hello"));
+        assertNotEquals(ScriptCompiler.revision("scripts.A", "hello"), ScriptCompiler.revision("scripts.A", "bye"));
     }
 
     @Test(expected = IllegalArgumentException.class)
     public void rejectOversizedSource() {
-        char[] source = new char[JavaScriptCompiler.MAX_SOURCE_BYTES + 1];
+        char[] source = new char[ScriptCompiler.MAX_SOURCE_BYTES + 1];
         Arrays.fill(source, 'x');
-        JavaScriptCompiler.validateInput("scripts.Example", new String(source));
+        ScriptCompiler.validateInput("scripts.Example", new String(source));
     }
 }

@@ -9,6 +9,7 @@ import android.os.*;
 import android.view.*;
 import android.widget.*;
 import io.github.xiaotong6666.meowscope.bundle.DexsBundleReader;
+import io.github.xiaotong6666.meowscope.compiler.ScriptCompiler;
 import io.github.xiaotong6666.meowscope.editor.*;
 import java.io.*;
 import java.util.*;
@@ -23,11 +24,19 @@ final class EditorWorkflowHarness {
     private final Context context;
     private final ScriptLibrary library;
     private final CompilationManager compiler;
+    private final ScriptCompiler.Language language;
     private Activity activity;
     private Bundle target;
     private int checks;
 
-    private EditorWorkflowHarness(Instrumentation instrumentation) {
+    private EditorWorkflowHarness(Instrumentation instrumentation, String phase) {
+        language = phase.startsWith("editor-cpp-")
+                ? ScriptCompiler.Language.CPP
+                : phase.startsWith("editor-c-")
+                        ? ScriptCompiler.Language.C
+                        : phase.startsWith("editor-kotlin-")
+                                ? ScriptCompiler.Language.KOTLIN
+                                : ScriptCompiler.Language.JAVA;
         this.instrumentation = instrumentation;
         context = instrumentation.getTargetContext();
         library = ScriptLibrary.get(context);
@@ -35,7 +44,7 @@ final class EditorWorkflowHarness {
     }
 
     static Bundle run(Instrumentation instrumentation, String phase) throws Exception {
-        return new EditorWorkflowHarness(instrumentation).execute(phase);
+        return new EditorWorkflowHarness(instrumentation, phase).execute(phase);
     }
 
     private void check(boolean value, String message) {
@@ -150,8 +159,20 @@ final class EditorWorkflowHarness {
         check(main(() -> button(name).isEnabled()), "Control worker timeout: " + visible());
     }
 
+    private void awaitStatus(String state) throws Exception {
+        long until = SystemClock.elapsedRealtime() + 5000;
+        String expected = "脚本状态：" + state;
+        String text = visible();
+        while (!text.contains(expected) && SystemClock.elapsedRealtime() < until) {
+            controlClick("查询本次脚本状态");
+            text = visible();
+            if (!text.contains(expected)) Thread.sleep(60);
+        }
+        check(text.contains(expected), "Expected " + state + ": " + text);
+    }
+
     private void drain(String id) throws Exception {
-        long until = SystemClock.elapsedRealtime() + 75000;
+        long until = SystemClock.elapsedRealtime() + 210000;
         while (compiler.busy() && SystemClock.elapsedRealtime() < until) Thread.sleep(40);
         check(!compiler.busy(), "Compiler did not drain: " + compiler.message(id));
         instrumentation.waitForIdleSync();
@@ -170,6 +191,26 @@ final class EditorWorkflowHarness {
     }
 
     private String source(int version) {
+        if (language == ScriptCompiler.Language.KOTLIN) return """
+                package scripts
+                import io.github.xiaotong6666.meowscope.scriptapi.*
+                data class Box(val value: String)
+                class Main : DynamicScript {
+                    override fun onStart(c: ScriptContext) {
+                        val prefix = Box("phone-v%d").value
+                        check(c.lsp().apiVersion >= 102)
+                        check(KotlinVersion.CURRENT.toString() == "2.5.0")
+                        check(Class.forName("kotlin.Unit", false, ScriptContext::class.java.classLoader) == Unit::class.java)
+                        c.onClose { c.log("EDITOR_CLOSED_" + prefix) }
+                        c.hookUnique(MethodQuery.dex().usingStrings("MEOWSCOPE_DEPLOYMENT_TARGET").build(), "value") {
+                            chain -> prefix + "{" + chain.proceed() + "}"
+                        }
+                        c.log("EDITOR_ENTRY_" + prefix)
+                    }
+                    override fun onStop(c: ScriptContext) { c.log("EDITOR_STOP") }
+                }
+                """.replace("%d", Integer.toString(version));
+
         return "package scripts;\nimport io.github.xiaotong6666.meowscope.scriptapi.*;\n"
                 + "public final class Main implements DynamicScript {\n"
                 + " public void onStart(ScriptContext c) throws Exception {\n"
@@ -206,24 +247,326 @@ final class EditorWorkflowHarness {
     }
 
     private android.content.SharedPreferences sessions(String id) {
-        return context.getSharedPreferences("ui-control-" + id, 0);
+        return library.deploymentState(id);
+    }
+
+    private void removeDocument(String id) throws Exception {
+        sessions(id).edit().clear().commit();
+        library.delete(id);
+        context.getSharedPreferences("deleted-deployments", 0).edit().remove(id).commit();
+    }
+
+    private android.content.SharedPreferences libraryProof() {
+        return context.getSharedPreferences("script-library-acceptance", 0);
+    }
+
+    private void openDeletedDeployment(String id, String title) throws Exception {
+        libraryPage(false);
+        var monitor = instrumentation.addMonitor(ControlActivity.class.getName(), null, false);
+        try {
+            main(() -> {
+                Button record = activity.getWindow().getDecorView().findViewWithTag("deployment-record:" + id);
+                check(record != null && record.isEnabled(), "Deleted deployment is not reachable from the library");
+                check(record.performClick(), "Deleted deployment navigation failed");
+                return null;
+            });
+            activity = instrumentation.waitForMonitorWithTimeout(monitor, 7000);
+            check(activity != null && !activity.isFinishing(), "Deleted deployment controls closed");
+            instrumentation.waitForIdleSync();
+        } finally {
+            instrumentation.removeMonitor(monitor);
+        }
+        check(id.equals(activity.getIntent().getStringExtra("documentId")), "Wrong deleted document identity");
+        check(title.contentEquals(activity.getTitle()), "Deleted document title lost");
+        check(visible().contains("本地源码已删除"), "Missing deleted-source guidance");
+        main(() -> {
+            EditText identity = edit("script-id");
+            check(
+                    !identity.isEnabled() && ScriptLibrary.scriptId(id).contentEquals(identity.getText()),
+                    "Deleted deployment can switch to another script");
+            for (View view : views())
+                if (view instanceof Button button && view.getVisibility() == View.VISIBLE)
+                    check(
+                            !button.getText().toString().startsWith("部署")
+                                    && !button.getText().toString().equals("选择预编译 .dexs 脚本"),
+                            "Deleted document offers artifact deployment");
+            return null;
+        });
+        controlClick("查询上次进程退出结果");
+        check(main(() -> !edit("script-id").isEnabled()), "Completing a query unlocked the script identity");
+    }
+
+    private void deleteAndOpenControls(ScriptLibrary.Document document) throws Exception {
+        libraryPage(document.language.nativeCode());
+        deleteFromLibrary(document.id);
+        answerDelete(document, "删除本地文件");
+        check(!new File(context.getFilesDir(), "scripts-v1/" + document.id).exists(), "Source was retained");
+        openDeletedDeployment(document.id, document.title);
+        selectTarget();
+    }
+
+    private void libraryPage(boolean nativeCode) throws Exception {
+        launch(ScriptLibraryActivity.class, null);
+        if (!nativeCode) return;
+        var monitor = instrumentation.addMonitor(ScriptLibraryActivity.class.getName(), null, false);
+        try {
+            click("C/C++ 原生模块");
+            activity = instrumentation.waitForMonitorWithTimeout(monitor, 7000);
+            check(activity != null, "Native module page did not open");
+        } finally {
+            instrumentation.removeMonitor(monitor);
+        }
+        instrumentation.waitForIdleSync();
+    }
+
+    private void deleteFromLibrary(String id) throws Exception {
+        // Floating windows on some OEMs can retain focus when am start brings our task forward.
+        shell("am task focus " + activity.getTaskId());
+        main(() -> {
+            Button delete = activity.getWindow().getDecorView().findViewWithTag("delete-document:" + id);
+            check(delete != null && delete.isEnabled(), "Missing visible delete action");
+            check(delete.performClick(), "Delete action was not handled");
+            return null;
+        });
+    }
+
+    private android.view.accessibility.AccessibilityNodeInfo deletionDialog(ScriptLibrary.Document document)
+            throws Exception {
+        var automation = instrumentation.getUiAutomation();
+        var info = automation.getServiceInfo();
+        info.flags |= android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        automation.setServiceInfo(info);
+        long deadline = SystemClock.elapsedRealtime() + 7000;
+        do {
+            List<android.view.accessibility.AccessibilityNodeInfo> roots = new ArrayList<>();
+            roots.add(automation.getRootInActiveWindow());
+            for (var window : automation.getWindows()) {
+                roots.add(window.getRoot());
+            }
+            for (var root : roots) {
+                if (root != null
+                        && MODULE.equals(root.getPackageName())
+                        && !root.findAccessibilityNodeInfosByText("删除脚本？").isEmpty()
+                        && !root.findAccessibilityNodeInfosByText(document.title)
+                                .isEmpty()) return root;
+            }
+            Thread.sleep(40);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        throw new AssertionError(
+                "Named deletion confirmation not shown; windowFocus=" + main(activity::hasWindowFocus));
+    }
+
+    private void answerDelete(ScriptLibrary.Document document, String answer) throws Exception {
+        var dialog = deletionDialog(document);
+        for (var node : dialog.findAccessibilityNodeInfosByText(answer))
+            if (answer.contentEquals(node.getText()) && node.isEnabled() && node.isClickable()) {
+                check(
+                        node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK),
+                        "Deletion confirmation action failed");
+                instrumentation.waitForIdleSync();
+                return;
+            }
+        throw new AssertionError("Deletion confirmation missing action: " + answer);
+    }
+
+    private void libraryManagement() throws Exception {
+        if (context.getSystemService(KeyguardManager.class).isKeyguardLocked())
+            throw new IllegalStateException("Unlock the device before testing script library controls");
+        var proof = libraryProof();
+        if (proof.contains("id")) {
+            removeDocument(proof.getString("id", ""));
+            proof.edit().clear().commit();
+        }
+        Set<String> baseline = new HashSet<>();
+        for (var document : library.list()) baseline.add(document.id);
+        List<String> created = new ArrayList<>();
+        try {
+            for (var language : ScriptCompiler.Language.values()) {
+                var document = library.create(language);
+                created.add(document.id);
+                document = library.save(
+                        document.id, "Delete acceptance " + language.label, document.entry, document.source);
+                if (language == ScriptCompiler.Language.JAVA) {
+                    try (InputStream input = context.getAssets().open("lsp-native.dexs")) {
+                        var fixture = new DexsBundleReader()
+                                .read(input, DexsBundleReader.LOCAL_FIXTURE)
+                                .nativeLibraries()
+                                .get(0);
+                        document = library.addNativeLibrary(document.id, fixture.name, fixture.bytes());
+                    }
+                    compiler.compile(document);
+                    compiled(document.id);
+                }
+                libraryPage(language.nativeCode());
+                deleteFromLibrary(document.id);
+                answerDelete(document, "取消");
+                check(library.load(document.id).revision.equals(document.revision), "Cancel deleted or changed source");
+                deleteFromLibrary(document.id);
+                answerDelete(document, "删除");
+                check(
+                        !new File(context.getFilesDir(), "scripts-v1/" + document.id).exists(),
+                        "Deleted document retained source, artifact or attachments");
+                String id = document.id;
+                check(
+                        main(() ->
+                                activity.getWindow().getDecorView().findViewWithTag("delete-document:" + id) == null),
+                        "Deleted row remained visible");
+                var late = ScriptCompiler.Result.deserialize(
+                        "{\"success\":false,\"canceled\":false,\"problems\":[]}", context.getCacheDir());
+                try {
+                    library.publish(document.id, document.revision, late);
+                    throw new AssertionError("Late compiler result recreated a deleted document");
+                } catch (FileNotFoundException expected) {
+                    check(
+                            !new File(context.getFilesDir(), "scripts-v1/" + document.id).exists(),
+                            "Late compiler result restored deleted storage");
+                }
+            }
+
+            var compiling = library.create(ScriptCompiler.Language.KOTLIN);
+            created.add(compiling.id);
+            libraryPage(false);
+            launch(ScriptEditorActivity.class, compiling.id);
+            compiler.compile(compiling);
+            click("删除脚本");
+            check(
+                    !deletionDialog(compiling)
+                            .findAccessibilityNodeInfosByText("编译也会取消")
+                            .isEmpty(),
+                    "Compile cancellation missing from confirmation");
+            answerDelete(compiling, "删除");
+            drain(compiling.id);
+            check(compiler.message(compiling.id).contains("已取消"), "Deleting did not cancel compilation");
+            check(
+                    !new File(context.getFilesDir(), "scripts-v1/" + compiling.id).exists(),
+                    "Compiler recreated deleted source");
+            check(activity.isFinishing() || activity.isDestroyed(), "Deleted editor stayed open");
+
+            var unconfirmed = library.create();
+            created.add(unconfirmed.id);
+            library.rememberDeployment(unconfirmed.id);
+            check(sessions(unconfirmed.id).getAll().isEmpty(), "First deployment already has a remote identity");
+            libraryPage(false);
+            deleteFromLibrary(unconfirmed.id);
+            answerDelete(unconfirmed, "删除本地文件");
+            check(
+                    library.deletedDeployments().containsKey(unconfirmed.id),
+                    "In-flight first deployment lost its entry");
+            try {
+                library.rememberDeployment(unconfirmed.id);
+                throw new AssertionError("A deleted document admitted another deployment");
+            } catch (FileNotFoundException expected) {
+                check(
+                        !new File(context.getFilesDir(), "scripts-v1/" + unconfirmed.id).exists(),
+                        "Late deployment preparation recreated source");
+            }
+
+            var deployed = library.create();
+            created.add(deployed.id);
+            sessions(deployed.id)
+                    .edit()
+                    .putString("selectedScriptId", deployed.scriptId())
+                    .putString("latest.scriptId", deployed.scriptId())
+                    .putString("latest.sessionId", UUID.randomUUID().toString())
+                    .putString("latest.instance", UUID.randomUUID().toString())
+                    .putLong("latest.generation", 3)
+                    .commit();
+            libraryPage(false);
+            deleteFromLibrary(deployed.id);
+            check(
+                    !deletionDialog(deployed)
+                            .findAccessibilityNodeInfosByText("不会停止")
+                            .isEmpty(),
+                    "Local deletion implied remote stop");
+            var monitor = instrumentation.addMonitor(ControlActivity.class.getName(), null, false);
+            try {
+                answerDelete(deployed, "管理部署");
+                activity = instrumentation.waitForMonitorWithTimeout(monitor, 7000);
+                check(
+                        activity != null
+                                && deployed.id.equals(activity.getIntent().getStringExtra("documentId")),
+                        "Deletion did not open the matching deployment controls");
+            } finally {
+                instrumentation.removeMonitor(monitor);
+            }
+            check(library.load(deployed.id).revision.equals(deployed.revision), "Managing deployment deleted source");
+            libraryPage(false);
+            deleteFromLibrary(deployed.id);
+            answerDelete(deployed, "删除本地文件");
+            check(
+                    sessions(deployed.id).getString("selectedScriptId", "").equals(deployed.scriptId()),
+                    "Local deletion discarded deployment tracking");
+            Set<String> remaining = new HashSet<>();
+            for (var document : library.list()) remaining.add(document.id);
+            check(remaining.equals(baseline), "Deletion affected unrelated documents or retained a script slot");
+            openDeletedDeployment(deployed.id, deployed.title);
+            check(
+                    proof.edit()
+                            .putString("id", deployed.id)
+                            .putString("title", deployed.title)
+                            .putInt("pid", android.os.Process.myPid())
+                            .commit(),
+                    "Could not persist deletion recovery proof");
+            created.remove(deployed.id);
+        } finally {
+            for (String id : created) compiler.cancel(id);
+            if (!created.isEmpty()) drain(created.get(created.size() - 1));
+            for (String id : created) {
+                removeDocument(id);
+            }
+        }
+    }
+
+    private void libraryReconnect() throws Exception {
+        var proof = libraryProof();
+        String id = proof.getString("id", "");
+        try {
+            check(proof.getInt("pid", 0) != android.os.Process.myPid(), "Controller was not restarted after deletion");
+            check(!new File(context.getFilesDir(), "scripts-v1/" + id).exists(), "Restart recreated deleted source");
+            openDeletedDeployment(id, proof.getString("title", ""));
+            var field = ControlActivity.class.getDeclaredField("latest");
+            field.setAccessible(true);
+            Bundle restored = main(() -> (Bundle) field.get(activity));
+            check(restored != null && restored.getLong("generation") == 3, "Deleted deployment generation lost");
+            for (String key : new String[] {"scriptId", "sessionId", "instance"})
+                check(
+                        sessions(id).getString("latest." + key, "").equals(restored.getString(key)),
+                        "Restart lost the exact deployed " + key);
+            check(
+                    main(() -> button("停止本次脚本").isEnabled()
+                            && button("停用启动配置并停止脚本").isEnabled()
+                            && button("查询本次脚本状态").isEnabled()),
+                    "Deleted deployment management is disabled");
+        } finally {
+            removeDocument(id);
+            proof.edit().clear().commit();
+        }
     }
 
     private void controls(String id) throws Exception {
         launch(ControlActivity.class, id);
-        controlClick("刷新连接与目标");
-        main(() -> {
-            for (View view : views())
-                if (view instanceof Spinner) {
-                    Spinner picker = (Spinner) view;
-                    for (int i = 0; i < picker.getCount(); i++)
-                        if (picker.getItemAtPosition(i).toString().startsWith(TARGET + " /")) {
-                            picker.setSelection(i);
-                            return null;
-                        }
-                }
-            throw new AssertionError("Secondary not in target picker");
-        });
+        selectTarget();
+    }
+
+    private void selectTarget() throws Exception {
+        long until = SystemClock.elapsedRealtime() + 15000;
+        do {
+            controlClick("刷新连接与目标");
+            if (main(() -> {
+                for (View view : views())
+                    if (view instanceof Spinner) {
+                        Spinner picker = (Spinner) view;
+                        for (int i = 0; i < picker.getCount(); i++)
+                            if (picker.getItemAtPosition(i).toString().startsWith(TARGET + " /")) {
+                                picker.setSelection(i);
+                                return true;
+                            }
+                    }
+                return false;
+            })) return;
+            Thread.sleep(80);
+        } while (SystemClock.elapsedRealtime() < until);
+        throw new AssertionError("Secondary not in target picker: " + visible());
     }
 
     private void deploy(String id, int version) throws Exception {
@@ -244,17 +587,22 @@ final class EditorWorkflowHarness {
                 "Wrong document script identity");
     }
 
+    private android.content.SharedPreferences proof() {
+        return context.getSharedPreferences(
+                language == ScriptCompiler.Language.JAVA ? "editor-acceptance" : "editor-kotlin-acceptance", 0);
+    }
+
     private void seed() throws Exception {
-        var prior = context.getSharedPreferences("editor-acceptance", 0);
+        var prior = proof();
         if (prior.contains("id")) {
-            library.delete(prior.getString("id", ""));
+            removeDocument(prior.getString("id", ""));
             prior.edit().clear().commit();
         }
         check(value().equals("MEOWSCOPE_DEPLOYMENT_TARGETx"), "Baseline");
         launch(ScriptLibraryActivity.class, null);
         var monitor = instrumentation.addMonitor(ScriptEditorActivity.class.getName(), null, false);
         try {
-            click("新建 Java 脚本");
+            click("新建 " + language.label + " 脚本");
             activity = instrumentation.waitForMonitorWithTimeout(monitor, 7000);
             check(activity != null, "New script editor did not open");
             instrumentation.waitForIdleSync();
@@ -269,14 +617,14 @@ final class EditorWorkflowHarness {
         });
         click("保存源码");
         check(library.load(id).source.equals(source(1)), "Widget save lost source");
+        check(library.load(id).language == language, "Wrong persisted source language");
         launch(ScriptEditorActivity.class, id);
         check(main(() -> edit("source").getText().toString().equals(source(1))), "Reopen lost source");
         click("保存并编译");
         compiled(id);
         deploy(id, 1);
         check(
-                context.getSharedPreferences("editor-acceptance", 0)
-                        .edit()
+                proof().edit()
                         .putString("id", id)
                         .putString("session", sessions(id).getString("latest.sessionId", ""))
                         .putString("instance", target.getString("instance"))
@@ -286,7 +634,7 @@ final class EditorWorkflowHarness {
     }
 
     private void lifecycle() throws Exception {
-        var doc = library.create();
+        var doc = library.create(language);
         try {
             synchronized (compiler) {
                 compiler.compile(doc);
@@ -307,7 +655,9 @@ final class EditorWorkflowHarness {
             }
             drain(doc.id);
             check(!library.load(doc.id).compiled(), "Stale compilation published");
-            check(compiler.message(doc.id).contains("源码已变化"), "Stale compile not explained");
+            check(
+                    compiler.message(doc.id).contains("源码已变化"),
+                    "Stale compile not explained: " + compiler.message(doc.id));
             // Activity recreation preserves unsaved text while a compile remains application-owned.
             launch(ScriptEditorActivity.class, doc.id);
             main(() -> {
@@ -335,7 +685,7 @@ final class EditorWorkflowHarness {
     }
 
     private void reconnect() throws Exception {
-        var proof = context.getSharedPreferences("editor-acceptance", 0);
+        var proof = proof();
         String id = proof.getString("id", "");
         check(target.getString("instance").equals(proof.getString("instance", "")), "Target restarted with controller");
         check(
@@ -344,11 +694,14 @@ final class EditorWorkflowHarness {
         check(library.load(id).revision.equals(proof.getString("revision", "")), "Lost source identity");
         check(value().equals("phone-v1{MEOWSCOPE_DEPLOYMENT_TARGETx}"), "Controller exit stopped target hook");
         controls(id);
-        controlClick("查询本次脚本状态");
-        check(visible().contains("ACTIVE"), "Reconnected status not active");
+        awaitStatus("ACTIVE");
         launch(ScriptEditorActivity.class, id);
         main(() -> {
-            edit("source").setText("package scripts;\npublic class Main {\n void broken() { int x = ; }\n}\n");
+            edit("source")
+                    .setText(
+                            language == ScriptCompiler.Language.JAVA
+                                    ? "package scripts;\npublic class Main {\n void broken() { int x = ; }\n}\n"
+                                    : "package scripts\nclass Main {\n val broken: Int = \"wrong\"\n}\n");
             return null;
         });
         click("保存并编译");
@@ -361,13 +714,26 @@ final class EditorWorkflowHarness {
             if (problems.getJSONObject(i).optInt("line") == 3
                     && problems.getJSONObject(i).optInt("column") > 0) located = true;
         check(located, "Syntax error lacks line/column: " + failed.diagnostics);
+        long diagnosticsBy = SystemClock.elapsedRealtime() + 5000;
+        while (!visible().contains(language.name() + " ERROR · 3:") && SystemClock.elapsedRealtime() < diagnosticsBy)
+            Thread.sleep(40);
         main(() -> {
             for (View view : views())
                 if (view instanceof TextView
-                        && ((TextView) view).getText().toString().contains("JAVA ERROR · 3:")) {
+                        && ((TextView) view).getText().toString().contains(language.name() + " ERROR · 3:")) {
                     view.performClick();
                     check(
-                            edit("source").getSelectionStart() >= "package scripts;\npublic class Main {\n".length(),
+                            edit("source").getSelectionStart()
+                                    >= edit("source")
+                                            .getText()
+                                            .toString()
+                                            .indexOf(
+                                                    "\n",
+                                                    edit("source")
+                                                                    .getText()
+                                                                    .toString()
+                                                                    .indexOf("\n")
+                                                            + 1),
                             "Diagnostic did not locate source");
                     return null;
                 }
@@ -388,7 +754,7 @@ final class EditorWorkflowHarness {
         check(
                 !sessions(id).getString("latest.sessionId", "").equals(proof.getString("session", "")),
                 "Update reused old session");
-        var other = library.create();
+        var other = library.create(language);
         try {
             controls(other.id);
             controlClick("停止本次脚本");
@@ -397,14 +763,9 @@ final class EditorWorkflowHarness {
         } finally {
             library.delete(other.id);
         }
-        controls(id);
+        deleteAndOpenControls(library.load(id));
         controlClick("停止本次脚本");
-        long stoppedBy = SystemClock.elapsedRealtime() + 5000;
-        while (!visible().contains("STOPPED") && SystemClock.elapsedRealtime() < stoppedBy) {
-            Thread.sleep(60);
-            controlClick("查询本次脚本状态");
-        }
-        check(visible().contains("STOPPED"), "Stop unconfirmed: " + visible());
+        awaitStatus("STOPPED");
         check(value().equals("MEOWSCOPE_DEPLOYMENT_TARGETx"), "Stop did not restore original");
         var monitor = instrumentation.addMonitor(TargetLogsActivity.class.getName(), null, false);
         try {
@@ -431,15 +792,436 @@ final class EditorWorkflowHarness {
             instrumentation.removeMonitor(monitor);
         }
         lifecycle();
-        library.delete(id);
-        sessions(id).edit().clear().commit();
+        removeDocument(id);
         proof.edit().clear().commit();
     }
 
+    private void selectNative(Uri uri) throws Exception {
+        var filter = new IntentFilter(Intent.ACTION_OPEN_DOCUMENT);
+        filter.addCategory(Intent.CATEGORY_OPENABLE);
+        filter.addDataType("*/*");
+        var result = new Instrumentation.ActivityResult(Activity.RESULT_OK, new Intent().setData(uri));
+        var monitor = instrumentation.addMonitor(filter, result, true);
+        try {
+            click("添加原生库 (.so)");
+            check(monitor.getHits() == 1, "Native picker did not open");
+        } finally {
+            instrumentation.removeMonitor(monitor);
+        }
+        instrumentation.waitForIdleSync();
+    }
+
+    private void nativeImport(String path, String expected) throws Exception {
+        selectNative(Uri.parse("content://" + MODULE + ".test.native-document/" + path));
+        long until = SystemClock.elapsedRealtime() + 15000;
+        while (!visible().contains(expected) && SystemClock.elapsedRealtime() < until) Thread.sleep(40);
+        check(visible().contains(expected), "Native import not acknowledged: " + visible());
+        check(main(() -> button("添加原生库 (.so)").isEnabled()), "Native import did not release UI");
+    }
+
+    private void nativeEntry(String abi) throws Exception {
+        main(() -> {
+            for (View view : views())
+                if (view instanceof CheckBox
+                        && ("native-entry:" + abi + "/libmeowscope_lsp_fixture.so").equals(view.getTag())) {
+                    boolean checked = ((CheckBox) view).isChecked();
+                    view.performClick();
+                    check(((CheckBox) view).isChecked() != checked, "Native entry toggle not handled");
+                    return null;
+                }
+            throw new AssertionError("Missing native entry checkbox");
+        });
+    }
+
+    private void deploymentMode(int position) throws Exception {
+        main(() -> {
+            for (View view : views())
+                if ("deployment-mode".equals(view.getTag())) {
+                    ((Spinner) view).setSelection(position);
+                    return null;
+                }
+            throw new AssertionError("Missing deployment mode");
+        });
+    }
+
+    private String nativeSource() {
+        if (language == ScriptCompiler.Language.KOTLIN) return """
+                package payload
+                import io.github.xiaotong6666.meowscope.scriptapi.*
+                class NativeScript : DynamicScript {
+                    companion object {
+                        init { System.loadLibrary("meowscope_lsp_fixture") }
+                        @JvmStatic external fun nativeReady(): Int
+                    }
+                    override fun onStart(c: ScriptContext) {
+                        check(nativeReady() == 2)
+                        c.hookUnique(MethodQuery.dex().usingStrings("MEOWSCOPE_DEPLOYMENT_TARGET").build(), "value") {
+                            chain -> "native-2{" + chain.proceed() + "}"
+                        }
+                        c.hook(c.findClass("io.github.xiaotong6666.meowscope.secondary.PhaseProbe")
+                            .getDeclaredMethod("phase", String::class.java), "phase") { "native-editor" }
+                        c.log("NATIVE_EDITOR_READY")
+                    }
+                }
+                """;
+        return """
+                package payload;
+                import io.github.xiaotong6666.meowscope.scriptapi.*;
+                public class NativeScript implements DynamicScript {
+                    static { System.loadLibrary("meowscope_lsp_fixture"); }
+                    private static native int nativeReady();
+                    public void onStart(ScriptContext c) throws Exception {
+                        if (nativeReady() != 2) throw new IllegalStateException("Native API/JNI not ready");
+                        c.hookUnique(MethodQuery.dex().usingStrings("MEOWSCOPE_DEPLOYMENT_TARGET").build(), "value",
+                                chain -> "native-2{" + chain.proceed() + "}");
+                        c.hook(c.findClass("io.github.xiaotong6666.meowscope.secondary.PhaseProbe")
+                                .getDeclaredMethod("phase", String.class), "phase", chain -> "native-editor");
+                        c.log("NATIVE_EDITOR_READY");
+                    }
+                }
+                """;
+    }
+
+    private void restartNativeDeployment() throws Exception {
+        String instance = target.getString("instance");
+        deploymentMode(2);
+        controlClick("部署所选脚本");
+        long exitedBy = SystemClock.elapsedRealtime() + 10000;
+        while (!visible().contains("已确认所选进程退出") && SystemClock.elapsedRealtime() < exitedBy) {
+            Thread.sleep(60);
+            controlClick("查询上次进程退出结果");
+        }
+        check(visible().contains("已确认所选进程退出"), "Native restart not confirmed: " + visible());
+        shell("am start -W -n " + TARGET + "/.SecondaryActivity");
+        waitTarget();
+        if (Build.VERSION.SDK_INT >= 36) shell("am unfreeze --sticky " + target.getInt("pid"));
+        check(!instance.equals(target.getString("instance")), "Native update reused process");
+    }
+
+    private void adoptStartup(String id) throws Exception {
+        controls(id);
+        long adoptedBy = SystemClock.elapsedRealtime() + 10000;
+        do {
+            controlClick("接管目标已有脚本");
+            if (target.getString("instance").equals(sessions(id).getString("latest.instance", ""))) break;
+            Thread.sleep(60);
+        } while (SystemClock.elapsedRealtime() < adoptedBy);
+        check(
+                target.getString("instance").equals(sessions(id).getString("latest.instance", "")),
+                "Startup session not adopted");
+    }
+
+    private String compiledNativeSource() {
+        return """
+                #include <lsp_native_api.h>
+                #include <jni.h>
+                #include <android/log.h>
+                #ifdef __cplusplus
+                #include <stdexcept>
+                #include <string>
+                #include <vector>
+                static bool cpp_runtime_ok() {
+                    try {
+                        std::vector<std::string> values(2, "native-source");
+                        throw std::runtime_error(values.at(1));
+                    } catch (const std::exception &error) {
+                        return std::string(error.what()) == "native-source";
+                    }
+                }
+                extern "C" {
+                #endif
+                __attribute__((noinline,visibility("default"))) int editor_probe_add(int value) {
+                    volatile int result = value + 7;
+                    return result;
+                }
+                static int (*original)(int);
+                static int replacement(int value) { return original(value) + 100; }
+                __attribute__((visibility("default")))
+                NativeOnModuleLoaded native_init(const NativeAPIEntries *api) {
+                    if (!api || api->version != 2) return 0;
+                #ifdef __cplusplus
+                    if (!cpp_runtime_ok()) return 0;
+                #endif
+                    void *backup = 0;
+                    int result = api->hook_func((void *)editor_probe_add, (void *)replacement, &backup);
+                    original = (int (*)(int))backup;
+                    int (*volatile invoke)(int) = editor_probe_add;
+                    if (result == 0 && original && invoke(5) == 112)
+                        __android_log_print(ANDROID_LOG_INFO, "MeowScopeNativeCompiler", "NATIVE_SOURCE_HOOK_OK");
+                    return 0;
+                }
+                JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
+                    JNIEnv *env = 0;
+                #ifdef __cplusplus
+                    if (vm->GetEnv((void **)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+                    jclass type = env->FindClass("java/lang/System");
+                    if (!type) { env->ExceptionClear(); return JNI_ERR; }
+                    jmethodID mark = env->GetStaticMethodID(type, "setProperty",
+                            "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+                    if (!mark) { env->ExceptionClear(); return JNI_ERR; }
+                    jstring label = env->NewStringUTF("meowscope.fixture.nativeSource");
+                    jstring value = env->NewStringUTF("true");
+                    jobject previous = env->CallStaticObjectMethod(type, mark, label, value);
+                    if (env->ExceptionCheck()) { env->ExceptionClear(); return JNI_ERR; }
+                    env->DeleteLocalRef(previous);
+                    env->DeleteLocalRef(value);
+                    env->DeleteLocalRef(label);
+                    env->DeleteLocalRef(type);
+                    if (env->ExceptionCheck()) return JNI_ERR;
+                #else
+                    if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+                    jclass type = (*env)->FindClass(env, "java/lang/System");
+                    if (!type) { (*env)->ExceptionClear(env); return JNI_ERR; }
+                    jmethodID mark = (*env)->GetStaticMethodID(env, type, "setProperty",
+                            "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+                    if (!mark) { (*env)->ExceptionClear(env); return JNI_ERR; }
+                    jstring label = (*env)->NewStringUTF(env, "meowscope.fixture.nativeSource");
+                    jstring value = (*env)->NewStringUTF(env, "true");
+                    jobject previous = (*env)->CallStaticObjectMethod(env, type, mark, label, value);
+                    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); return JNI_ERR; }
+                    (*env)->DeleteLocalRef(env, previous);
+                    (*env)->DeleteLocalRef(env, value);
+                    (*env)->DeleteLocalRef(env, label);
+                    (*env)->DeleteLocalRef(env, type);
+                    if ((*env)->ExceptionCheck(env)) return JNI_ERR;
+                #endif
+                    return JNI_VERSION_1_6;
+                }
+                #ifdef __cplusplus
+                }
+                #endif
+                """;
+    }
+
+    private void nativeSourceEditor() throws Exception {
+        launch(ScriptLibraryActivity.class, null);
+        check(!visible().contains("DartPlant"), "DartPlant remains a top-level entry");
+        var monitor = instrumentation.addMonitor(ScriptLibraryActivity.class.getName(), null, false);
+        try {
+            click("C/C++ 原生模块");
+            activity = instrumentation.waitForMonitorWithTimeout(monitor, 7000);
+            check(activity != null, "Native module page did not open");
+        } finally {
+            instrumentation.removeMonitor(monitor);
+        }
+        check(visible().contains("预编译 .so / DartPlant"), "Missing secondary native import entry");
+        monitor = instrumentation.addMonitor(ScriptEditorActivity.class.getName(), null, false);
+        try {
+            click("新建 " + language.label + " 模块");
+            activity = instrumentation.waitForMonitorWithTimeout(monitor, 7000);
+            check(activity != null, "Native source editor did not open");
+        } finally {
+            instrumentation.removeMonitor(monitor);
+        }
+        String id = activity.getIntent().getStringExtra("documentId");
+        var document = library.load(id);
+        try {
+            check(document.language == language, "Wrong native source language");
+            main(() -> {
+                ((EditText) activity.getWindow().getDecorView().findViewWithTag("source"))
+                        .setText(compiledNativeSource());
+                return null;
+            });
+            click("保存并编译");
+            compiled(id);
+            try (InputStream input = library.openCompiled(id)) {
+                var libraries = new DexsBundleReader()
+                        .read(input, DexsBundleReader.LOCAL_FIXTURE)
+                        .nativeLibraries();
+                check(libraries.size() == 1 && libraries.get(0).entry, "Compiled source is not a native entry");
+                check(libraries.get(0).abi.equals(Build.SUPPORTED_ABIS[0]), "Wrong compiled native ABI");
+            }
+            controls(id);
+            deploymentMode(0);
+            controlClick("部署所选脚本");
+            awaitStatus("ACTIVE");
+            nativeSourceLoaded(false);
+            independentNativeSource(document.entry);
+            controls(id);
+            restartNativeDeployment();
+            nativeSourceLoaded(true);
+            adoptStartup(id);
+            deleteAndOpenControls(library.load(id));
+            controlClick("查询启动配置");
+            check(visible().contains("已安排："), "Deleting native source disabled its startup profile");
+            controlClick("停止本次脚本");
+            awaitStatus("STOPPED");
+            controlClick("查询启动配置");
+            check(visible().contains("此脚本没有启动配置"), "Deleted native deployment could not disable startup");
+        } finally {
+            compiler.cancel(id);
+            drain(id);
+            ControlState.get(context).disableStartup(TARGET, TARGET, document.scriptId());
+            removeDocument(id);
+        }
+    }
+
+    private void independentNativeSource(String entry) throws Exception {
+        var document = library.create(language);
+        try {
+            check(!entry.equals(document.entry), "Native documents share a generated loader identity");
+            compiler.compile(document);
+            compiled(document.id);
+            String instance = target.getString("instance");
+            controls(document.id);
+            deploymentMode(0);
+            controlClick("部署所选脚本");
+            awaitStatus("ACTIVE");
+            check(instance.equals(target.getString("instance")), "Second native document required a process restart");
+            controlClick("停止本次脚本");
+            awaitStatus("STOPPED");
+        } finally {
+            compiler.cancel(document.id);
+            drain(document.id);
+            removeDocument(document.id);
+        }
+    }
+
+    private void nativeSourceLoaded(boolean early) throws Exception {
+        Bundle phases =
+                context.getContentResolver().call(Uri.parse("content://" + TARGET + ".observe"), "phases", null, null);
+        check(phases.getBoolean("nativeSourceLoaded"), "Compiled JNI_OnLoad did not execute");
+        check(phases.getBoolean("nativeSourceBeforeApplication") == early, "Wrong native loading stage: " + phases);
+        String logs = shell("logcat -d --pid=" + target.getInt("pid") + " -s MeowScopeNativeCompiler:I *:S");
+        check(logs.contains("NATIVE_SOURCE_HOOK_OK"), "Compiled C/C++ hook did not execute through LSP");
+    }
+
+    private void nativeEditor() throws Exception {
+        String abi = System.getProperty("os.arch").equals("aarch64") ? "arm64-v8a" : "x86_64";
+        String otherAbi = abi.equals("arm64-v8a") ? "x86_64" : "arm64-v8a";
+        String name = "libmeowscope_lsp_fixture.so";
+        var document = library.create(language);
+        String id = document.id;
+        Uri idleUri = Uri.parse("content://" + MODULE + ".test.idle-document/native");
+        Throwable originalFailure = null;
+        boolean idlePending = false;
+        try {
+            library.save(id, "Native editor acceptance", "payload.NativeScript", nativeSource());
+            launch(ScriptLibraryActivity.class, null);
+            launch(ScriptEditorActivity.class, id);
+            nativeImport("invalid/libbroken.so", "原生库导入失败");
+            check(library.load(id).nativeLibraries.isEmpty(), "Invalid ELF was stored");
+            nativeImport(abi + "/" + name, "已添加 " + name);
+            check(library.load(id).nativeLibraries.size() == 1, "Native attachment not persisted");
+            String revision = library.load(id).revision;
+            nativeImport(otherAbi + "/" + name, "已添加 " + name);
+            check(library.load(id).nativeLibraries.size() == 2, "Second ABI not persisted");
+            check(!revision.equals(library.load(id).revision), "Adding an ABI did not change revision");
+            nativeEntry(abi);
+            check(library.load(id).nativeLibraries.stream().noneMatch(file -> file.entry), "Entry flags differ by ABI");
+            click("保存并编译");
+            drain(id);
+            check(!library.load(id).compiled(), "Bundle without native entry compiled");
+            check(compiler.message(id).contains("至少选择一个"), "Missing entry not explained: " + compiler.message(id));
+            nativeEntry(abi);
+            click("移除 " + name + " (" + otherAbi + ")");
+            check(library.load(id).nativeLibraries.size() == 1, "ABI removal failed");
+            click("保存并编译");
+            compiled(id);
+            try (InputStream input = library.openCompiled(id)) {
+                var libraries = new DexsBundleReader()
+                        .read(input, DexsBundleReader.LOCAL_FIXTURE)
+                        .nativeLibraries();
+                check(
+                        libraries.size() == 1
+                                && libraries.get(0).entry
+                                && libraries.get(0).abi.equals(abi),
+                        "Wrong packed native ABI/entry");
+            }
+            String artifact = library.load(id).artifactHash;
+            nativeImport("invalid/libbroken.so", "原生库导入失败");
+            check(
+                    library.load(id).compiled() && artifact.equals(library.load(id).artifactHash),
+                    "Failed import changed artifact");
+            nativeImport(abi + "/" + name, "已添加 " + name);
+            check(library.load(id).compiled(), "Identical native import invalidated artifact");
+            idlePending = true;
+            selectNative(idleUri);
+            long openedBy = SystemClock.elapsedRealtime() + 5000;
+            while (!context.getContentResolver()
+                            .call(idleUri, "status", null, null)
+                            .getBoolean("opened")
+                    && SystemClock.elapsedRealtime() < openedBy) Thread.sleep(40);
+            check(
+                    context.getContentResolver()
+                            .call(idleUri, "status", null, null)
+                            .getBoolean("opened"),
+                    "Idle native reader not opened");
+            click("取消原生库导入");
+            long canceledBy = SystemClock.elapsedRealtime() + 5000;
+            while (!visible().contains("原生库导入已取消") && SystemClock.elapsedRealtime() < canceledBy) Thread.sleep(40);
+            check(visible().contains("原生库导入已取消"), "Native cancellation stuck: " + visible());
+            check(
+                    context.getContentResolver()
+                            .call(idleUri, "status", null, null)
+                            .getBoolean("readerClosed"),
+                    "Native import reader leaked");
+            context.getContentResolver().call(idleUri, "release", null, null);
+            idlePending = false;
+            check(artifact.equals(library.load(id).artifactHash), "Canceled import changed artifact");
+            synchronized (library) {
+                compiler.compile(library.load(id));
+                library.nativeEntry(id, name, false);
+            }
+            drain(id);
+            check(
+                    !library.load(id).compiled() && compiler.message(id).contains("源码已变化"),
+                    "Stale native configuration was published: " + compiler.message(id));
+            library.nativeEntry(id, name, true);
+            launch(ScriptEditorActivity.class, id);
+            click("保存并编译");
+            compiled(id);
+            controls(id);
+            check(
+                    main(() -> {
+                        for (View view : views())
+                            if ("deployment-mode".equals(view.getTag()))
+                                return ((Spinner) view).getSelectedItemPosition() == 1;
+                        return false;
+                    }),
+                    "Native document did not default to startup deployment");
+            deploymentMode(0);
+            controlClick("部署所选脚本");
+            awaitStatus("ACTIVE");
+            check(value().equals("native-2{MEOWSCOPE_DEPLOYMENT_TARGETx}"), "Native/JNI live deployment failed");
+            restartNativeDeployment();
+            check(value().equals("native-2{MEOWSCOPE_DEPLOYMENT_TARGETx}"), "Startup native/JNI activation failed");
+            Bundle phases = context.getContentResolver()
+                    .call(Uri.parse("content://" + TARGET + ".observe"), "phases", null, null);
+            check(
+                    phases.getStringArrayList("events").contains("application-constructor=native-editor"),
+                    "Native startup was too late: " + phases);
+            adoptStartup(id);
+            controlClick("停止本次脚本");
+            awaitStatus("STOPPED");
+            check(value().equals("MEOWSCOPE_DEPLOYMENT_TARGETx"), "Native script stop did not clean managed hooks");
+        } catch (Exception | Error failure) {
+            originalFailure = failure;
+            throw failure;
+        } finally {
+            try {
+                try {
+                    if (idlePending) context.getContentResolver().call(idleUri, "release", null, null);
+                } finally {
+                    compiler.cancel(id);
+                    drain(id);
+                    ControlState.get(context).disableStartup(TARGET, TARGET, document.scriptId());
+                    removeDocument(id);
+                }
+            } catch (Exception | Error cleanup) {
+                if (originalFailure == null) throw cleanup;
+                originalFailure.addSuppressed(cleanup);
+            }
+        }
+    }
+
     private Bundle execute(String phase) throws Exception {
+        String action = phase.replace("editor-kotlin-", "editor-")
+                .replace("editor-cpp-", "editor-")
+                .replace("editor-c-", "editor-");
         long start = SystemClock.elapsedRealtime();
         try {
-            if (phase.equals("editor-scope-info") || phase.equals("editor-scope-remove")) {
+            if (action.equals("editor-scope-info") || action.equals("editor-scope-remove")) {
                 var state = ControlState.get(context);
                 Bundle info = null;
                 while (info == null && SystemClock.elapsedRealtime() - start < 15000) {
@@ -450,7 +1232,7 @@ final class EditorWorkflowHarness {
                     }
                 }
                 check(info != null && info.getInt("api") >= 102, "LSP service unavailable");
-                if (phase.equals("editor-scope-remove")) {
+                if (action.equals("editor-scope-remove")) {
                     Set<String> expected = new HashSet<>(info.getStringArrayList("scope"));
                     expected.remove(TARGET);
                     Bundle removed;
@@ -472,8 +1254,12 @@ final class EditorWorkflowHarness {
                 result.putString("stream", "EDITOR SCOPE " + snapshot + "\n");
                 return result;
             }
-            if (phase.equals("editor-compiler")) {
-                var doc = library.create();
+            if (action.equals("editor-library")) {
+                libraryManagement();
+            } else if (action.equals("editor-library-reconnect")) {
+                libraryReconnect();
+            } else if (action.equals("editor-compiler")) {
+                var doc = library.create(language);
                 try {
                     compiler.compile(doc);
                     compiled(doc.id);
@@ -485,8 +1271,10 @@ final class EditorWorkflowHarness {
                 // This acceptance keeps only its own fixture responsive while editing/compiling.
                 // The deterministic freezer/oneway tests remain in DEPLOYMENT.
                 if (Build.VERSION.SDK_INT >= 36) shell("am unfreeze --sticky " + target.getInt("pid"));
-                if (phase.equals("editor-seed")) seed();
-                else if (phase.equals("editor-reconnect")) reconnect();
+                if (action.equals("editor-seed")) seed();
+                else if (action.equals("editor-reconnect")) reconnect();
+                else if (action.equals("editor-native")) nativeEditor();
+                else if (action.equals("editor-source")) nativeSourceEditor();
                 else throw new IllegalArgumentException(phase);
             }
             Bundle result = new Bundle();

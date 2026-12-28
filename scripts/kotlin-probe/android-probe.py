@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Pinned source adapter: compile Kotlin, dex the result and execute it entirely on Android."""
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -20,14 +21,19 @@ assert all(serials) and len(set(serials)) == len(serials), 'Expected distinct de
 source = root / 'scripts/kotlin-probe/android'
 out = root / 'build/kotlin-android-probe'
 out.mkdir(parents=True, exist_ok=True)
-base = root / 'build/kotlin-probe'
-manifest = json.loads((source / 'adapter.json').read_text())
+base = root / 'build/kotlin-compiler'
+adapter = root / 'scripts/kotlin-compiler'
+manifest = json.loads((adapter / 'adapter.json').read_text())
+spec = importlib.util.spec_from_file_location('kotlin_distribution', root / 'scripts/build-kotlin-compiler.py')
+distribution = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(distribution)
+digest, fresh, pack_resources = distribution.digest, distribution.fresh, distribution.pack_resources
 deps = sorted((base / 'deps').glob('*.jar'))
 version = manifest['kotlinVersion']
 compiler = base / 'deps' / f'kotlin-compiler-embeddable-{version}.jar'
-sources = out / 'inputs' / f'kotlin-compiler-embeddable-{version}-sources.jar'
-trove = out / 'inputs/trove4j-1.0.20200330.jar'
-r8 = out / 'inputs' / ('r8-' + manifest['r8Version'] + '.jar')
+sources = base / 'inputs' / f'kotlin-compiler-embeddable-{version}-sources.jar'
+trove = base / 'inputs/trove4j-1.0.20200330.jar'
+r8 = base / 'inputs' / ('r8-' + manifest['r8Version'] + '.jar')
 android = sdk / 'platforms/android-35/android.jar'
 lambda_stubs = sdk / 'build-tools/35.0.0/core-lambda-stubs.jar'
 api = root / 'script-api/build/libs/script-api-compiler.jar'
@@ -35,10 +41,6 @@ stdlib = base / 'deps' / f'kotlin-stdlib-{version}.jar'
 env = {k: v for k, v in os.environ.items() if not k.startswith('KOTLIN_')}
 report = {'adapter': manifest, 'serials': serials, 'deviceHeapMiB': 512,
           'commands': {}, 'devices': {}, 'success': False}
-
-
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def save():
@@ -66,37 +68,11 @@ def require(label, args, timeout=90, cwd=root):
         raise RuntimeError(f'{label} failed ({code}); see {out / (label + ".txt")}')
 
 
-def fresh(path):
-    if path.exists():
-        shutil.rmtree(path)
-    path.mkdir(parents=True)
-    return path
-
-
 def make_jar(directory, path):
     with ZipFile(path, 'w', ZIP_DEFLATED) as jar:
         for entry in sorted(directory.rglob('*')):
             if entry.is_file():
                 jar.write(entry, entry.relative_to(directory).as_posix())
-
-
-def pack_resources(dex, jars, destination):
-    entries = {}
-    for path in [dex, *jars]:
-        with ZipFile(path) as jar:
-            for name in jar.namelist():
-                if (name.endswith(('/', '.class', '.SF', '.RSA', '.DSA'))
-                        or name.upper() == 'META-INF/MANIFEST.MF'):
-                    continue
-                data = jar.read(name)
-                if name.startswith('META-INF/services/') and name in entries:
-                    data = b'\n'.join(dict.fromkeys((entries[name] + b'\n' + data).splitlines())) + b'\n'
-                elif name in entries:
-                    continue
-                entries[name] = data
-    with ZipFile(destination, 'w', ZIP_DEFLATED) as jar:
-        for name, data in sorted(entries.items()):
-            jar.writestr(name, data)
 
 
 def tokens(label):
@@ -109,43 +85,17 @@ def tokens(label):
 for path, key in [(compiler, 'compilerSha256'), (sources, 'sourcesSha256'), (trove, 'troveSha256')]:
     assert digest(path) == manifest[key], f'Unreviewed upstream artifact: {path}'
 report['inputs'] = {p.name: digest(p) for p in [*deps, sources, trove, r8, android, api, lambda_stubs]}
-report['adapterInputs'] = {p.name: digest(p) for p in sorted(source.iterdir()) if p.is_file()}
+report['adapterInputs'] = {p.name: digest(p) for p in [*sorted(source.iterdir()), *sorted(adapter.iterdir())] if p.is_file()}
 report['adapterInputs']['android-probe.py'] = digest(Path(__file__))
 report['adapterInputs']['PerfSwitchProbe.java'] = digest(root / 'scripts/kotlin-probe/PerfSwitchProbe.java')
 save()
 
-generated = fresh(out / 'generated-sources')
-source_paths = ['org/jetbrains/kotlin/util/PerformanceManager.kt',
-                'org/jetbrains/kotlin/kmp/utils/PsiTokenUtils.kt']
-with ZipFile(sources) as jar:
-    for name in source_paths:
-        path = generated / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(jar.read(name))
-for patch in manifest['patches']:
-    require('patch-' + patch, ['patch', '--batch', '--fuzz=0', '-p1', '-i', source / patch], cwd=generated)
-# The published sources use IntelliJ's original package; the embeddable binary relocates it.
-psi = generated / source_paths[1]
-psi.write_text(psi.read_text().replace('import com.intellij.', 'import org.jetbrains.kotlin.com.intellij.'))
+require('prepare-compiler', ['python3', root / 'scripts/build-kotlin-compiler.py', root, sdk], 300)
 cp = os.pathsep.join(map(str, deps))
-patch_classes = fresh(out / 'patch-classes')
-require('compile-adapter', ['java', '-Xmx1024m', '-cp', cp, 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
-                           '-no-stdlib', '-no-reflect', '-jvm-target', '17',
-                           '-module-name', 'org.jetbrains.kotlin_util', '-classpath', cp,
-                           '-Xfriend-paths=' + str(compiler), '-d', patch_classes,
-                           *(generated / name for name in source_paths)])
-replacements = {p.relative_to(patch_classes).as_posix(): p.read_bytes()
-                for p in patch_classes.rglob('*.class')}
-patched = out / 'kotlin-compiler-android.jar'
-with ZipFile(compiler) as original, ZipFile(patched, 'w', ZIP_DEFLATED) as target:
-    for name in original.namelist():
-        if name not in replacements:
-            target.writestr(name, original.read(name))
-    for name, data in replacements.items():
-        target.writestr(name, data)
-report['replacedClasses'] = sorted(replacements)
+patched = base / 'kotlin-compiler-android.jar'
 adapted_deps = [patched if dep == compiler else dep for dep in deps] + [trove]
 adapted_cp = os.pathsep.join(map(str, adapted_deps))
+report['distribution'] = json.loads((base / 'distribution.json').read_text())['key']
 
 probe_classes = fresh(out / 'probe-classes')
 require('compile-probes', ['javac', '--release', '17', '-proc:none', '-cp', cp, '-d', probe_classes,
@@ -179,7 +129,7 @@ assert (host_classes / 'scripts/Main.class').is_file()
 assert 'PROBE_EXIT=OK' in (out / 'host-adapted-compile.txt').read_text()
 
 # A content-addressed build cache avoids repeatedly dexing ~60 MB of compiler classes.
-build_key = hashlib.sha256(json.dumps([report['inputs'], report['adapterInputs']], sort_keys=True).encode()).hexdigest()
+build_key = hashlib.sha256(json.dumps([report['inputs'], report['adapterInputs'], report['distribution']], sort_keys=True).encode()).hexdigest()
 cache = out / 'dex-cache.json'
 prior = json.loads(cache.read_text()) if cache.exists() else {}
 compiler_art, runtime_art = out / 'compiler-art.zip', out / 'runtime-art.zip'
