@@ -8,6 +8,7 @@ public final class PhaseProbe {
     private static final List<String> events = new ArrayList<>();
     private static int starts, stops, ready;
     private static boolean reloadWaiting, reloadReleased;
+    private static boolean nativeSourceBeforeApplication;
 
     /** Test-only rendezvous: keep a lifecycle lease entered while the controller acknowledges STOP. */
     public static synchronized void awaitReloadRelease() throws InterruptedException {
@@ -37,6 +38,8 @@ public final class PhaseProbe {
     public static native int firstJni();
 
     public static synchronized void mark(String name) {
+        if (name.equals("application-constructor"))
+            nativeSourceBeforeApplication = Boolean.getBoolean("meowscope.fixture.nativeSource");
         events.add(name + "=" + phase(name));
     }
 
@@ -66,6 +69,8 @@ public final class PhaseProbe {
         result.putInt("stops", stops);
         result.putInt("ready", ready);
         result.putBoolean("reloadWaiting", reloadWaiting);
+        result.putBoolean("nativeSourceLoaded", Boolean.getBoolean("meowscope.fixture.nativeSource"));
+        result.putBoolean("nativeSourceBeforeApplication", nativeSourceBeforeApplication);
         result.putString("value", phase("query"));
         result.putInt("pid", android.os.Process.myPid());
         return result;

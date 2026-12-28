@@ -125,9 +125,52 @@ registerDexFixture("externalImportFixture", "external-hook", "external-import-fi
 tasks.register<Exec>("editorDeviceTest") {
     group = "verification"
     description = "Runs on-device Java editing, compilation, deployment, update, logs and stop on AVD"
-    dependsOn(":app:assembleDebug", ":app:assembleDebugAndroidTest", ":test-secondary:assembleDebug")
+    dependsOn(":app:assembleDebug", ":app:assembleDebugAndroidTest", ":test-secondary:assembleDebug", "adbTransportTest")
     deviceCommand("editor-device.cjs",
         lspCli.get())
+}
+
+
+tasks.register<Exec>("kotlinEditorDeviceTest") {
+    group = "verification"
+    description = "Verifies Kotlin editing/deployment and compiler process cancellation, death and recovery"
+    dependsOn(":app:assembleDebug", ":app:assembleDebugAndroidTest", ":test-secondary:assembleDebug", "adbTransportTest")
+    deviceCommand("editor-device.cjs", lspCli.get(), "kotlin")
+}
+
+tasks.register<Exec>("compilerDeviceTest") {
+    group = "verification"
+    description = "Verifies compiler isolation, cancellation and recovery without an LSP framework"
+    dependsOn(":app:assembleDebug", ":app:assembleDebugAndroidTest", "adbTransportTest")
+    deviceCommand("editor-device.cjs", lspCli.get(), "compiler")
+}
+
+tasks.register<Exec>("nativeEditorDeviceTest") {
+    group = "verification"
+    description = "Verifies native attachment editing, cancellation, packaging and live/startup deployment"
+    dependsOn(":app:assembleDebug", ":app:assembleDebugAndroidTest", ":test-secondary:assembleDebug", "adbTransportTest")
+    deviceCommand("editor-device.cjs", lspCli.get(), "native")
+}
+
+tasks.register<Exec>("nativeCompilerDeviceTest") {
+    group = "verification"
+    description = "Verifies on-device C/C++ compilation and child process cancellation, death and recovery"
+    dependsOn(":app:assembleDebug", ":app:assembleDebugAndroidTest", "adbTransportTest")
+    deviceCommand("editor-device.cjs", lspCli.get(), "native-compiler")
+}
+
+tasks.register<Exec>("nativeSourceEditorDeviceTest") {
+    group = "verification"
+    description = "Verifies the C/C++ editor, compilation and native loading in the secondary fixture"
+    dependsOn(":app:assembleDebug", ":app:assembleDebugAndroidTest", ":test-secondary:assembleDebug", "adbTransportTest")
+    deviceCommand("editor-device.cjs", lspCli.get(), "native-source")
+}
+
+tasks.register<Exec>("scriptLibraryDeviceTest") {
+    group = "verification"
+    description = "Verifies script deletion, confirmation, compilation cancellation and deployment guidance"
+    dependsOn(":app:assembleDebug", ":app:assembleDebugAndroidTest", "adbTransportTest")
+    deviceCommand("editor-device.cjs", lspCli.get(), "library")
 }
 
 
@@ -139,40 +182,55 @@ tasks.register<Exec>("stabilityDeviceTest") {
         lspCli.get())
 }
 
-// Opt-in experiment: these dependencies are never part of the app's runtime classpath or APK.
-val kotlinProbeCompiler by configurations.creating
-dependencies {
-    kotlinProbeCompiler("org.jetbrains.kotlin:kotlin-compiler-embeddable:${libs.versions.kotlin.get()}")
+val nativeCompilerAssets = tasks.register<Exec>("nativeCompilerAssets") {
+    inputs.file("scripts/build-native-compiler.py")
+    inputs.dir("scripts/native-compiler")
+    inputs.dir("third_party/notices/native-compiler")
+    inputs.file("script-compiler/src/main/cpp/compiler_process.c")
+    inputs.file("script-native/src/main/cpp/lsp_native_api.h")
+    inputs.file(androidSdk.map { "$it/ndk/29.0.14206865/source.properties" })
+    outputs.dir(layout.buildDirectory.dir("native-compiler/jniLibs"))
+    outputs.dir(layout.buildDirectory.dir("native-compiler/assets"))
+    outputs.file(layout.buildDirectory.file("native-compiler/distribution.json"))
+    commandLine("python3", "scripts/build-native-compiler.py", rootDir, androidSdk.get())
 }
-val prepareKotlinProbe = tasks.register("prepareKotlinProbe") {
+
+val kotlinCompilerLibraries by configurations.creating
+val kotlinCompilerSources by configurations.creating { isTransitive = false }
+val kotlinCompilerTools by configurations.creating { isTransitive = false }
+dependencies {
+    kotlinCompilerLibraries("org.jetbrains.kotlin:kotlin-compiler-embeddable:${libs.versions.kotlin.get()}")
+    kotlinCompilerSources("org.jetbrains.kotlin:kotlin-compiler-embeddable:${libs.versions.kotlin.get()}:sources@jar")
+    kotlinCompilerTools("org.jetbrains.intellij.deps:trove4j:1.0.20200330")
+    kotlinCompilerTools(libs.r8)
+}
+val prepareKotlinCompiler = tasks.register("prepareKotlinCompiler") {
     doLast {
-        sync { from(kotlinProbeCompiler); into(layout.buildDirectory.dir("kotlin-probe/deps")) }
+        sync { from(kotlinCompilerLibraries); into(layout.buildDirectory.dir("kotlin-compiler/deps")) }
+        sync { from(kotlinCompilerSources, kotlinCompilerTools); into(layout.buildDirectory.dir("kotlin-compiler/inputs")) }
     }
 }
-// Version-pinned source adaptation experiment; never added to the application.
-val kotlinAndroidProbeSources by configurations.creating { isTransitive = false }
-val kotlinAndroidProbeExtras by configurations.creating { isTransitive = false }
-dependencies {
-    kotlinAndroidProbeSources("org.jetbrains.kotlin:kotlin-compiler-embeddable:${libs.versions.kotlin.get()}:sources@jar")
-    kotlinAndroidProbeExtras("org.jetbrains.intellij.deps:trove4j:1.0.20200330")
-    kotlinAndroidProbeExtras("com.android.tools:r8:9.6.3")
-}
-val prepareKotlinAndroidProbe = tasks.register("prepareKotlinAndroidProbe") {
-    dependsOn(prepareKotlinProbe)
-    doLast {
-        sync {
-            from(kotlinAndroidProbeSources, kotlinAndroidProbeExtras)
-            into(layout.buildDirectory.dir("kotlin-android-probe/inputs"))
-        }
-    }
+val kotlinCompilerAssets = tasks.register<Exec>("kotlinCompilerAssets") {
+    dependsOn(prepareKotlinCompiler)
+    inputs.files(kotlinCompilerLibraries, kotlinCompilerSources, kotlinCompilerTools)
+    inputs.files("scripts/build-kotlin-compiler.py")
+    inputs.dir("scripts/kotlin-compiler")
+    inputs.dir("script-compiler/src/kotlin/java")
+    inputs.dir("script-compiler/src/kotlinAdapter/java")
+    inputs.dir("third_party/notices/kotlin-compiler")
+    inputs.file(androidSdk.map { "$it/platforms/android-35/android.jar" })
+    inputs.file(androidSdk.map { "$it/build-tools/35.0.0/core-lambda-stubs.jar" })
+    outputs.dir(layout.buildDirectory.dir("kotlin-compiler/assets"))
+    outputs.file(layout.buildDirectory.file("kotlin-compiler/distribution.json"))
+    outputs.file(layout.buildDirectory.file("kotlin-compiler/kotlin-compiler-android.jar"))
+    commandLine("python3", "scripts/build-kotlin-compiler.py", rootDir, androidSdk.get())
 }
 tasks.register<Exec>("kotlinAndroidProbe") {
     group = "verification"
-    description = "Builds a pinned kotlinc Android adapter and verifies Kotlin -> class -> DEX -> script execution on devices"
-    dependsOn(prepareKotlinAndroidProbe, ":script-api:compilerJar")
+    description = "Verifies the packaged Kotlin compiler on independent Android VMs"
+    dependsOn(kotlinCompilerAssets, ":script-api:compilerJar")
     commandLine("python3", "scripts/kotlin-probe/android-probe.py", rootDir,
-        androidSdk.get(),
-        providers.gradleProperty("kotlinProbeSerials").orElse("emulator-5554").get())
+        androidSdk.get(), providers.gradleProperty("kotlinProbeSerials").orElse("emulator-5554").get())
 }
 
 val adbTransportTest = tasks.register<Exec>("adbTransportTest") {

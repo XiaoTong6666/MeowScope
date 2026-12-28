@@ -12,13 +12,22 @@ android {
         versionName = "0.0.1"
         testInstrumentationRunner = "io.github.xiaotong6666.meowscope.control.ControlInstrumentation"
     }
-    buildFeatures { buildConfig = true }
-    packaging { jniLibs { useLegacyPackaging = true } }
+    buildFeatures { buildConfig = true; aidl = true }
+    packaging { jniLibs {
+        useLegacyPackaging = true
+        keepDebugSymbols += setOf("**/libmeowscope_cc_*.so", "**/libmeowscope_clang.so",
+            "**/libmeowscope_lld.so", "**/libmeowscope_compiler_process.so")
+    } }
+    sourceSets.getByName("main") {
+        jniLibs.srcDir(rootProject.layout.buildDirectory.dir("native-compiler/jniLibs").get().asFile)
+        assets.srcDir(rootProject.layout.buildDirectory.dir("native-compiler/assets").get().asFile)
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
+tasks.named("preBuild") { dependsOn(rootProject.tasks.named("nativeCompilerAssets")) }
 dependencies {
     implementation(project(":script-runtime"))
     implementation(project(":script-native"))
@@ -27,6 +36,7 @@ dependencies {
     implementation(project(":script-lookup"))
     implementation(project(":script-bundle"))
     implementation(project(":script-compiler"))
+    implementation(libs.kotlin.stdlib)
     compileOnly(project(":lsp-api"))
     lintChecks(libs.libxposed.lint)
 }
@@ -64,10 +74,12 @@ abstract class CompilerAssets : DefaultTask() {
     @get:InputFile abstract val androidJar: RegularFileProperty
     @get:InputFile abstract val scriptApiJar: RegularFileProperty
     @get:InputFile abstract val lambdaJar: RegularFileProperty
+    @get:InputDirectory abstract val kotlinDistribution: DirectoryProperty
     @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
     @TaskAction fun copyLibraries() {
         val target = outputDirectory.dir("compiler").get().asFile
         target.mkdirs()
+        kotlinDistribution.get().asFile.listFiles()!!.forEach { it.copyTo(target.resolve(it.name), overwrite = true) }
         androidJar.get().asFile.copyTo(target.resolve("android.jar"), overwrite = true)
         scriptApiJar.get().asFile.copyTo(target.resolve("script-api.jar"), overwrite = true)
         lambdaJar.get().asFile.copyTo(target.resolve("core-lambda-stubs.jar"), overwrite = true)
@@ -83,11 +95,12 @@ abstract class CompilerAssets : DefaultTask() {
     }
 }
 val compilerAssets = tasks.register<CompilerAssets>("compilerAssets") {
-    dependsOn(":script-api:compilerJar")
+    dependsOn(":script-api:compilerJar", rootProject.tasks.named("kotlinCompilerAssets"))
     val sdk = providers.environmentVariable("ANDROID_HOME").orElse("/opt/android-sdk")
     lambdaJar.set(layout.file(sdk.map { file("$it/build-tools/35.0.0/core-lambda-stubs.jar") }))
     androidJar.set(layout.file(sdk.map { file("$it/platforms/android-35/android.jar") }))
     scriptApiJar.set(project(":script-api").layout.buildDirectory.file("libs/script-api-compiler.jar"))
+    kotlinDistribution.set(rootProject.layout.buildDirectory.dir("kotlin-compiler/assets/compiler"))
     outputDirectory.set(layout.buildDirectory.dir("generated/compilerAssets"))
 }
 androidComponents.onVariants { variant ->

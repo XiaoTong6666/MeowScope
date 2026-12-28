@@ -23,11 +23,13 @@ Initialize source dependencies with `git submodule update --init --recursive`. G
 
 ## Published packages
 
-DexKit, EzXHelper core, dexlib2, ECJ and R8 use Maven packages pinned in [the version catalog](../gradle/libs.versions.toml). DexKit owns its packaged native library; EzXHelper is used for explicit-class reflection, not as a second Hook backend. dexlib2 adapts public API type references when a framework changes their runtime names.
+DexKit, EzXHelper core, dexlib2, ECJ, Kotlin and R8 use Maven packages pinned in [the version catalog](../gradle/libs.versions.toml). DexKit owns its packaged native library; EzXHelper is used for explicit-class reflection, not as a second Hook backend. dexlib2 adapts public API type references when a framework changes their runtime names.
 
 ECJ and D8 compile scripts against Android SDK stubs and the project compiler SDK. Annotation processing is disabled. The controller-owned `javax.lang.model.SourceVersion` compatibility enum supports ECJ's version probe; it is not a full JSR-269 implementation.
 
-The optional Kotlin compiler experiment consumes published source archives and maintains small source adaptations under `scripts/kotlin-probe/android/`. It is not an application dependency. Preserve [its upstream licenses and notices](notices/kotlin-android-probe/README.md).
+The official Kotlin compiler is adapted from published binary/source archives by `scripts/build-kotlin-compiler.py`. Reviewable source patches live in `scripts/kotlin-compiler/`; the host-only atomic adapter and isolated bridge live in `script-compiler/`. The compiler is packaged as a resource and loaded only in the private `:compiler` process. Its internal dependencies are isolated from the controller and script runtime. User scripts share the module's published Kotlin stdlib. Preserve [the compiler's licenses, notices and dependency provenance](notices/kotlin-compiler/README.md).
+
+On-device C/C++ compilation uses published Termux Android builds of Clang/LLVM/LLD 21.1.8. Exact binary packages and SHA-256 values are pinned in `scripts/native-compiler/packages.json`; `scripts/build-native-compiler.py` extracts them without running package installers, gives their runtime libraries private names and packages the ARM64/x86-64 executables. NDK 29.0.14206865 supplies the API 29 sysroots, JNI/C/C++ headers, static C++ runtime and compiler builtins. These binaries and headers remain generated build assets. The compiler's transitive libraries, including libffi, belong to its subprocess runtime and are not a Hook backend. Preserve [the native compiler notices and provenance](notices/native-compiler/README.md).
 
 ## Native modules and framework patches
 
