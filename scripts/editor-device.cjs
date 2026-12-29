@@ -34,7 +34,7 @@ function compilerProcesses(environment, nativeCode = false) {
 
 function installCompiler(run) {
   const abi = run(['shell', 'getprop', 'ro.product.cpu.abi']).trim();
-  const flavor = {'arm64-v8a': 'arm64', x86_64: 'x64'}[abi];
+  const flavor = {'arm64-v8a': 'arm64', 'armeabi-v7a': 'arm32', x86_64: 'x64', x86: 'x86'}[abi];
   if (!flavor) throw new Error('Unsupported compiler plugin ABI: ' + abi);
   run(['install', '-r', path.join(root, `native-compiler-plugin/build/outputs/apk/${flavor}/debug/native-compiler-plugin-${flavor}-debug.apk`)]);
 }

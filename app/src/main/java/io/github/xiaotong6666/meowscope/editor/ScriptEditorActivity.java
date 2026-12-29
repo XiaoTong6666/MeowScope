@@ -221,7 +221,7 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
                         cancellation.signal)) {
                     if (cursor != null && cursor.moveToFirst()) name = cursor.getString(0);
                 }
-                NativeLibraryFile.path("arm64-v8a", name);
+                NativeLibraryFile.path(Build.SUPPORTED_ABIS[0], name);
                 cancellation.check();
                 var asset = resolver.openAssetFileDescriptor(uri, "r", cancellation.signal);
                 if (asset == null) throw new IOException(application.getString(R.string.file_unreadable));

@@ -33,7 +33,9 @@ public final class NativeDocumentProvider extends ContentProvider {
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         authorize();
         String path = uri.getPath();
-        if (!"r".equals(mode) || path == null || !path.matches("/(arm64-v8a|x86_64|invalid)/lib[A-Za-z0-9_.-]+\\.so"))
+        if (!"r".equals(mode)
+                || path == null
+                || !path.matches("/(arm64-v8a|armeabi-v7a|x86_64|x86|invalid)/lib[A-Za-z0-9_.-]+\\.so"))
             throw new FileNotFoundException("Fixture path/mode");
         try {
             File file = new File(getContext().getCacheDir(), "native-editor-document.so");

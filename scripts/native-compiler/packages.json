@@ -126,6 +126,132 @@
       "version": "1.19.1",
       "file": "pool/main/libi/libiconv/libiconv_1.19.1_x86_64.deb",
       "sha256": "3eb0c454676ad24d26c79601721b2eb3f9485c611ad0179fb86b17229344f46d"
+    },
+    {
+      "architecture": "arm",
+      "package": "clang",
+      "version": "21.1.8-3",
+      "file": "pool/main/c/clang/clang_21.1.8-3_arm.deb",
+      "sha256": "7f3659870dcaed013f084cb718cf569e12fb328199096e0557fc2244283b5310"
+    },
+    {
+      "architecture": "arm",
+      "package": "libllvm",
+      "version": "21.1.8-3",
+      "file": "pool/main/libl/libllvm/libllvm_21.1.8-3_arm.deb",
+      "sha256": "7612dfb00b1662d9ef57efbe5059eb04594e99dc09ab11c42620b948971bfb97"
+    },
+    {
+      "architecture": "arm",
+      "package": "lld",
+      "version": "21.1.8-3",
+      "file": "pool/main/l/lld/lld_21.1.8-3_arm.deb",
+      "sha256": "29d03be507061b500843359d111437bb03c7c3e718d793bceed61e24642948a2"
+    },
+    {
+      "architecture": "arm",
+      "package": "libc++",
+      "version": "30",
+      "file": "pool/main/libc/libc++/libc++_30_arm.deb",
+      "sha256": "5d4e4dfea77402c0b3ee05b6cb4c73108bb69cc149e2d3a73d4ec6ee6919fd16"
+    },
+    {
+      "architecture": "arm",
+      "package": "libffi",
+      "version": "3.8.3",
+      "file": "pool/main/libf/libffi/libffi_3.8.3_arm.deb",
+      "sha256": "c1a1bf4fc6e4bc1423f04cccc0d88d2b21d8f96b8b2669288caa3ac0a9a0e2db"
+    },
+    {
+      "architecture": "arm",
+      "package": "libxml2",
+      "version": "2.15.4-1",
+      "file": "pool/main/libx/libxml2/libxml2_2.15.4-1_arm.deb",
+      "sha256": "0b163b7b9b454a59454018c3fb39fa8d6af46249d44c82450217d9a0ec5e49c9"
+    },
+    {
+      "architecture": "arm",
+      "package": "zlib",
+      "version": "1.4",
+      "file": "pool/main/z/zlib/zlib_1.4_arm.deb",
+      "sha256": "a04f6ce4f36749b49a7ee0432e6fe3f235bdde95ed53f6b9f86138d58fbdc816"
+    },
+    {
+      "architecture": "arm",
+      "package": "zstd",
+      "version": "1.6.0",
+      "file": "pool/main/z/zstd/zstd_1.6.0_arm.deb",
+      "sha256": "e74a53b61dadc85844112b401c6999f79aa3d42b970f16dcdc1085c430076251"
+    },
+    {
+      "architecture": "arm",
+      "package": "libiconv",
+      "version": "1.19.1",
+      "file": "pool/main/libi/libiconv/libiconv_1.19.1_arm.deb",
+      "sha256": "d0c21741ba47c89d8a86c23cf434376b116d4c0c27834cf35cbe4e35f7523132"
+    },
+    {
+      "architecture": "i686",
+      "package": "clang",
+      "version": "21.1.8-3",
+      "file": "pool/main/c/clang/clang_21.1.8-3_i686.deb",
+      "sha256": "a1c1c5fda1f4d97b4ba350bb7e1f223555eec09cbc778a8d215ed910c7d70364"
+    },
+    {
+      "architecture": "i686",
+      "package": "libllvm",
+      "version": "21.1.8-3",
+      "file": "pool/main/libl/libllvm/libllvm_21.1.8-3_i686.deb",
+      "sha256": "25f0e438c5990271c125b841b26d094203b071edae410172ce31c12c1d686b4e"
+    },
+    {
+      "architecture": "i686",
+      "package": "lld",
+      "version": "21.1.8-3",
+      "file": "pool/main/l/lld/lld_21.1.8-3_i686.deb",
+      "sha256": "369a00920065dcb6e5c2722c5141f325b00bb092ee3313f63c70476eb99ba19c"
+    },
+    {
+      "architecture": "i686",
+      "package": "libc++",
+      "version": "30",
+      "file": "pool/main/libc/libc++/libc++_30_i686.deb",
+      "sha256": "99eaa2dc9b0c106c7626775905922d76102e07a1a537df04c2ac790557fe31c8"
+    },
+    {
+      "architecture": "i686",
+      "package": "libffi",
+      "version": "3.8.3",
+      "file": "pool/main/libf/libffi/libffi_3.8.3_i686.deb",
+      "sha256": "e61eb4605c6030651ab7da49e7af3bcc0e48fdbf856c21940b2cc94878f051c8"
+    },
+    {
+      "architecture": "i686",
+      "package": "libxml2",
+      "version": "2.15.4-1",
+      "file": "pool/main/libx/libxml2/libxml2_2.15.4-1_i686.deb",
+      "sha256": "dc2a130578bf34218a36ce5ad984b1f81655f59ceb349d56004ae2cdd0c6e949"
+    },
+    {
+      "architecture": "i686",
+      "package": "zlib",
+      "version": "1.4",
+      "file": "pool/main/z/zlib/zlib_1.4_i686.deb",
+      "sha256": "97988d73f615e27db5ec1432125fc01b7c73bcb5863858888c5f394a021f3fb8"
+    },
+    {
+      "architecture": "i686",
+      "package": "zstd",
+      "version": "1.6.0",
+      "file": "pool/main/z/zstd/zstd_1.6.0_i686.deb",
+      "sha256": "be945d8b15f90cfd340e76a234ff7b853f06f3f7f1c4bd15abc4dd87312055ed"
+    },
+    {
+      "architecture": "i686",
+      "package": "libiconv",
+      "version": "1.19.1",
+      "file": "pool/main/libi/libiconv/libiconv_1.19.1_i686.deb",
+      "sha256": "69fa1a69ccdf1d3914298cdf263363b312392c56805dd52e089e8f58b6967a38"
     }
   ]
 }

@@ -13,7 +13,8 @@ import org.json.JSONObject;
 public final class DexsBundleReader {
     public static final int MAX_DEX_ENTRY_BYTES = 64 * 1024 * 1024;
     public static final int MAX_BUNDLE_BYTES = 64 * 1024 * 1024;
-    private static final String NATIVE_LIBRARY_PATH = "lib/(arm64-v8a|x86_64)/" + NativeLibraryFile.NAME_PATTERN;
+    private static final String NATIVE_LIBRARY_PATH =
+            "lib/(arm64-v8a|armeabi-v7a|x86_64|x86)/" + NativeLibraryFile.NAME_PATTERN;
 
     public interface Trust {
         boolean allowUnsigned();

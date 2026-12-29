@@ -535,7 +535,7 @@ class McpServer(context: Context, port: Int, token: String, failure: Consumer<Th
             val revision = if (format == "native") requiredString(arguments, "editRevision") else ""
             val name = requiredString(arguments, "name")
             if (format == "native") {
-                NativeLibraryFile.path("arm64-v8a", name)
+                NativeLibraryFile.path(android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: "", name)
                 library.load(document).requireEditRevision(revision)
             } else {
                 require(!arguments.containsKey("id") && !arguments.containsKey("editRevision") && name.endsWith(".dexs")) { "Bundle uploads require a .dexs name and no document selector" }
@@ -543,7 +543,7 @@ class McpServer(context: Context, port: Int, token: String, failure: Consumer<Th
             val digest = requiredString(arguments, "sha256")
             require(digest.matches(Regex("[a-f0-9]{64}"))) { "Invalid sha256" }
             val size = integer(arguments, "size", 0, 1, ScriptCompiler.MAX_OUTPUT_BYTES)
-            require(size >= if (format == "native") 64 else 1) { "Invalid or missing size" }
+            require(size >= if (format == "native") 52 else 1) { "Invalid or missing size" }
             synchronized(admission) {
                 check(enabled.get()) { "MCP listener stopped" }
                 if (artifactUpload?.let { !it.finishing && SystemClock.elapsedRealtime() >= it.expires } == true) artifactUpload = null

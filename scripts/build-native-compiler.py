@@ -10,12 +10,18 @@ import sys
 import urllib.request
 import zipfile
 
-if len(sys.argv) != 4 or sys.argv[3] not in ('arm64-v8a', 'x86_64'):
-    raise SystemExit('Usage: build-native-compiler.py ROOT SDK arm64-v8a|x86_64')
+architectures = {'arm64-v8a': ('aarch64', 'aarch64-linux-android'),
+                 'armeabi-v7a': ('arm', 'arm-linux-androideabi'),
+                 'x86_64': ('x86_64', 'x86_64-linux-android'),
+                 'x86': ('i686', 'i686-linux-android')}
+if len(sys.argv) != 4 or sys.argv[3] not in architectures:
+    raise SystemExit('Usage: build-native-compiler.py ROOT SDK ' + '|'.join(architectures))
 root, sdk = map(Path, sys.argv[1:3])
 abi = sys.argv[3]
-arch, target = {'arm64-v8a': ('aarch64', 'aarch64-linux-android'),
-                'x86_64': ('x86_64', 'x86_64-linux-android')}[abi]
+arch, triple = architectures[abi]
+# NDK ARM compiler drivers and x86 unwind libraries use different architecture names.
+target = 'armv7a-linux-androideabi' if arch == 'arm' else triple
+unwind = 'i386' if arch == 'i686' else arch
 work = root / 'build/native-compiler'
 pins = json.loads((root / 'scripts/native-compiler/packages.json').read_text())
 ndk = sdk / 'ndk/29.0.14206865'
@@ -122,15 +128,14 @@ def add_tree(path, prefix):
 add_tree(host / 'sysroot/usr/include', 'sysroot/usr/include')
 add_tree(host / 'lib/clang/21/include', 'clang/include')
 files['include/lsp_native_api.h'] = root / 'script-native/src/main/cpp/lsp_native_api.h'
-triple, machine = target, arch
 libraries = host / 'sysroot/usr/lib' / triple
 for name in ['libc++_static.a', 'libc++abi.a']:
     files['sysroot/usr/lib/' + triple + '/' + name] = libraries / name
-files['sysroot/usr/lib/' + triple + '/libunwind.a'] = host / ('lib/clang/21/lib/linux/' + machine + '/libunwind.a')
+files['sysroot/usr/lib/' + triple + '/libunwind.a'] = host / ('lib/clang/21/lib/linux/' + unwind + '/libunwind.a')
 for file in sorted((libraries / '29').iterdir()):
     if file.suffix in ['.so', '.o']:
         files['sysroot/usr/lib/' + triple + '/29/' + file.name] = file
-files['builtins/' + abi + '.a'] = host / ('lib/clang/21/lib/linux/libclang_rt.builtins-' + machine + '-android.a')
+files['builtins/' + abi + '.a'] = host / ('lib/clang/21/lib/linux/libclang_rt.builtins-' + arch + '-android.a')
 archive = assets / 'native-toolchain.zip'
 with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as output_zip:
     for name, path in sorted(files.items()):

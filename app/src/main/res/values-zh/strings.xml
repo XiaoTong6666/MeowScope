@@ -144,7 +144,7 @@
     <!-- Native attachments -->
     <string name="prebuilt_files">预编译库</string>
     <string name="add_so">添加 .so 文件</string>
-    <string name="add_so_summary">支持 arm64-v8a 和 x86_64。同 ABI 同名库会替换，编译时与脚本一起打包。需要 Android 10 和 LSP Native API v2。</string>
+    <string name="add_so_summary">支持 arm64-v8a、armeabi-v7a、x86_64 和 x86。同 ABI 同名库会替换，编译时与脚本一起打包。需要 Android 10 和 LSP Native API v2。</string>
     <string name="cancel_native_import">取消原生库导入</string>
     <string name="add_library">添加原生库 (.so)</string>
     <plurals name="library_details">

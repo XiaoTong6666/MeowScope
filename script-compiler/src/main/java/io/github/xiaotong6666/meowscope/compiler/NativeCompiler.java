@@ -50,9 +50,12 @@ public final class NativeCompiler {
         String libraryName = libraryName(entry);
         String triple = switch (abi) {
             case "arm64-v8a" -> "aarch64-linux-android";
+            case "armeabi-v7a" -> "arm-linux-androideabi";
             case "x86_64" -> "x86_64-linux-android";
+            case "x86" -> "i686-linux-android";
             default -> throw new IOException(message("native_abi"));
         };
+        String compilerTriple = abi.equals("armeabi-v7a") ? "armv7a-linux-androideabi" : triple;
         File root = workspace.getCanonicalFile();
         Files.createDirectories(root.toPath());
         File input = new File(root, "module." + language.extension);
@@ -62,7 +65,7 @@ public final class NativeCompiler {
         String sysroot = new File(toolchain, "sysroot").getAbsolutePath();
         List<String> compile = new ArrayList<>(List.of(
                 executable(executables, "clang"),
-                "--target=" + triple + "29",
+                "--target=" + compilerTriple + "29",
                 "--sysroot=" + sysroot,
                 "-resource-dir=" + new File(toolchain, "clang").getAbsolutePath(),
                 "-fintegrated-cc1",

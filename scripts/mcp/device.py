@@ -1407,7 +1407,7 @@ class Acceptance:
         )
         if not self.args.skip_install:
             abi = self.command("shell", "getprop", "ro.product.cpu.abi").stdout.strip()
-            flavor = {"arm64-v8a": "arm64", "x86_64": "x64"}[abi]
+            flavor = {"arm64-v8a": "arm64", "armeabi-v7a": "arm32", "x86_64": "x64", "x86": "x86"}[abi]
             for apk in (
                 f"native-compiler-plugin/build/outputs/apk/{flavor}/debug/native-compiler-plugin-{flavor}-debug.apk",
                 "app/build/outputs/apk/debug/app-debug.apk",
