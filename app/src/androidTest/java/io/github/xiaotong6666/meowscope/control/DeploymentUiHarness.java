@@ -8,6 +8,9 @@ import android.net.Uri;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
+import io.github.xiaotong6666.meowscope.R;
+import io.github.xiaotong6666.meowscope.ui.ComposeUi;
+import io.github.xiaotong6666.meowscope.ui.UiNavigation;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.Callable;
@@ -104,40 +107,19 @@ public final class DeploymentUiHarness {
         return result.get();
     }
 
-    private List<View> views() {
-        List<View> result = new ArrayList<>();
-        collect(activity.getWindow().getDecorView(), result);
-        return result;
-    }
-
-    private void collect(View view, List<View> result) {
-        result.add(view);
-        if (view instanceof ViewGroup) {
-            ViewGroup parent = (ViewGroup) view;
-            for (int i = 0; i < parent.getChildCount(); i++) collect(parent.getChildAt(i), result);
-        }
-    }
-
-    private Button button(String text) {
-        for (View view : views())
-            if (view instanceof Button && text.contentEquals(((Button) view).getText())) return (Button) view;
-        throw new AssertionError("Missing UI button: " + text);
+    private ComposeUi.Node button(String text) {
+        return ComposeUi.button(activity, text);
     }
 
     private String visibleText() throws Exception {
-        return main(() -> {
-            StringBuilder text = new StringBuilder();
-            for (View view : views())
-                if (view instanceof TextView && !(view instanceof Button) && !(view instanceof EditText))
-                    text.append(((TextView) view).getText()).append('\n');
-            return text.toString();
-        });
+        return main(() -> ComposeUi.text(activity));
     }
 
     /** Waits for the Activity's actual worker to restore the clicked control, not merely main-loop idle. */
     private void click(String text) throws Exception {
+        new UiNavigation(instrumentation).prepare(activity, text);
         main(() -> {
-            Button button = button(text);
+            var button = button(text);
             if (!button.isEnabled()) throw new AssertionError("UI operation still pending: " + text);
             if (!button.performClick()) throw new AssertionError("UI click not handled: " + text);
             return null;
@@ -164,29 +146,15 @@ public final class DeploymentUiHarness {
         Intent intent = new Intent(context, ControlActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         activity = (ControlActivity) instrumentation.startActivitySync(intent);
-        click("刷新连接与目标");
+        click(context.getString(R.string.refresh_targets));
+        var navigation = new UiNavigation(instrumentation);
+        navigation.select(activity, "target-picker", PACKAGE + " / " + target.getInt("pid"));
+        navigation.prepare(activity, context.getString(R.string.deploy_selected));
         main(() -> {
-            boolean selected = false, named = false;
-            for (View view : views()) {
-                if (view instanceof Spinner) {
-                    Spinner spinner = (Spinner) view;
-                    for (int i = 0; i < spinner.getCount(); i++) {
-                        String label = String.valueOf(spinner.getItemAtPosition(i));
-                        if (label.equals(PACKAGE + " / " + target.getInt("pid"))) {
-                            spinner.setSelection(i);
-                            selected = true;
-                            break;
-                        }
-                    }
-                }
-                if (view instanceof EditText && "脚本 ID".contentEquals(((EditText) view).getHint())) {
-                    ((EditText) view).setText("deployment-fail");
-                    named = true;
-                }
-            }
-            if (!selected || !named) throw new AssertionError("Primary target/script-ID controls unavailable");
+            ComposeUi.tag(activity, "script-id").setText("deployment-fail");
             return null;
         });
+        navigation.settle();
     }
 
     private String shell(String command) throws Exception {
@@ -258,7 +226,7 @@ public final class DeploymentUiHarness {
     private void waitPendingSession() throws Exception {
         long deadline = SystemClock.elapsedRealtime() + 5000;
         do {
-            click("查询本次脚本状态");
+            click(context.getString(R.string.check_script));
             if (preferences.getString("pending.sessionId", null) != null) return;
             Thread.sleep(30);
         } while (SystemClock.elapsedRealtime() < deadline);
@@ -268,7 +236,7 @@ public final class DeploymentUiHarness {
     private void waitPendingCleared() throws Exception {
         long deadline = SystemClock.elapsedRealtime() + 5000;
         while (preferences.contains("pending.requestId") && SystemClock.elapsedRealtime() < deadline) {
-            click("查询本次脚本状态");
+            click(context.getString(R.string.check_script));
             Thread.sleep(30);
         }
         check(
@@ -303,7 +271,7 @@ public final class DeploymentUiHarness {
         boolean usedFreezer = false;
         try {
             prepareActivity();
-            click("部署内置测试脚本");
+            click(context.getString(R.string.deploy_example));
             waitPendingCleared();
             healthy = preferences.getString("latest.sessionId", null);
             check(healthy != null, "UI did not publish a healthy generation-1 session");
@@ -311,7 +279,7 @@ public final class DeploymentUiHarness {
             healthyUnchanged(healthy);
             probe("delayFailure");
             usedFreezer = freeze();
-            click("部署内置测试脚本");
+            click(context.getString(R.string.deploy_example));
             String deploymentRequest = preferences.getString("pending.requestId", null);
             check(deploymentRequest != null, "UI lost generation-2 request identity");
             check("DEPLOY".equals(preferences.getString("pending.action", null)), "Wrong pending action");
@@ -321,8 +289,10 @@ public final class DeploymentUiHarness {
                 check(
                         preferences.getString("pending.sessionId", null) == null,
                         "Frozen target claimed a known session before responding");
-                check(visibleText().contains("等待目标进程回应"), "Frozen deployment was shown as completed");
-                click("停止本次脚本");
+                check(
+                        visibleText().contains(context.getString(R.string.waiting_for_target)),
+                        "Frozen deployment was shown as completed");
+                click(context.getString(R.string.stop_script));
                 check(
                         deploymentRequest.equals(preferences.getString("pending.requestId", null)),
                         "Unknown deployment STOP overwrote its requestId");
@@ -342,7 +312,7 @@ public final class DeploymentUiHarness {
             check("g1[MEOWSCOPE_DEPLOYMENT_TARGETx]".equals(value()), "Blocked generation displaced old healthy Hook");
             healthyUnchanged(healthy);
             boolean stopFrozen = freeze();
-            click("停止本次脚本");
+            click(context.getString(R.string.stop_script));
             if (stopFrozen) {
                 check(
                         "STOP".equals(preferences.getString("pending.action", null)),
@@ -355,7 +325,7 @@ public final class DeploymentUiHarness {
                 check(
                         stopRequest != null && !stopRequest.equals(deploymentRequest),
                         "STOP did not have a distinct request identity");
-                click("停止本次脚本");
+                click(context.getString(R.string.stop_script));
                 check(
                         stopRequest.equals(preferences.getString("pending.requestId", null)),
                         "Repeated STOP replaced its unconfirmed request");
@@ -381,15 +351,17 @@ public final class DeploymentUiHarness {
                     "Stopped delayed failure did not drain");
             healthyUnchanged(healthy);
             check("g1[MEOWSCOPE_DEPLOYMENT_TARGETx]".equals(value()), "Failed generation lost the old healthy Hook");
-            click("停止本次脚本");
+            click(context.getString(R.string.stop_script));
             waitPendingCleared();
             long stoppedDeadline = SystemClock.elapsedRealtime() + 5000;
             do {
-                click("查询本次脚本状态");
-                if (visibleText().contains("脚本状态：STOPPED")) break;
+                click(context.getString(R.string.check_script));
+                if (visibleText().contains(context.getString(R.string.script_state, "STOPPED"))) break;
                 Thread.sleep(30);
             } while (SystemClock.elapsedRealtime() < stoppedDeadline);
-            check(visibleText().contains("脚本状态：STOPPED"), "UI could not stop its retained healthy session");
+            check(
+                    visibleText().contains(context.getString(R.string.script_state, "STOPPED")),
+                    "UI could not stop its retained healthy session");
             check("MEOWSCOPE_DEPLOYMENT_TARGETx".equals(value()), "Old healthy Hook survived exact UI stop");
             return new Result(checks, healthy, target.getString("instance"), usedFreezer);
         } finally {

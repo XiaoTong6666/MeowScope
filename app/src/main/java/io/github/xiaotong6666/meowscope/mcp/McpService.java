@@ -4,6 +4,7 @@ import android.app.*;
 import android.content.*;
 import android.os.*;
 import android.util.Base64;
+import io.github.xiaotong6666.meowscope.R;
 import java.security.SecureRandom;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -66,15 +67,15 @@ public final class McpService extends Service {
             owner = this;
             port = intent.getIntExtra("port", DEFAULT_PORT);
             if (port < 1024 || port > 65535) {
-                close("端口必须在 1024–65535 之间");
+                close(getString(R.string.invalid_port));
                 return START_NOT_STICKY;
             }
             snapshot = new Snapshot(State.STARTING, port, "", "");
         }
         try {
             var notifications = getSystemService(NotificationManager.class);
-            notifications.createNotificationChannel(
-                    new NotificationChannel(CHANNEL, "MCP 服务", NotificationManager.IMPORTANCE_LOW));
+            notifications.createNotificationChannel(new NotificationChannel(
+                    CHANNEL, getString(R.string.mcp_channel), NotificationManager.IMPORTANCE_LOW));
             PendingIntent open = PendingIntent.getActivity(
                     this,
                     0,
@@ -87,11 +88,11 @@ public final class McpService extends Service {
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             Notification notification = new Notification.Builder(this, CHANNEL)
                     .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
-                    .setContentTitle("MeowScope MCP 已开启")
-                    .setContentText("客户端可编辑和编译脚本；点击管理连接")
+                    .setContentTitle(getString(R.string.mcp_notification_title))
+                    .setContentText(getString(R.string.mcp_notification_text))
                     .setContentIntent(open)
                     .setOngoing(true)
-                    .addAction(new Notification.Action.Builder(null, "停止", stop).build())
+                    .addAction(new Notification.Action.Builder(null, getString(R.string.stop), stop).build())
                     .build();
             startForeground(NOTIFICATION, notification);
             byte[] secret = new byte[32];

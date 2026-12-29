@@ -2,6 +2,7 @@ package io.github.xiaotong6666.meowscope.control;
 
 import android.content.Context;
 import android.os.*;
+import io.github.xiaotong6666.meowscope.R;
 import io.github.xiaotong6666.meowscope.trace.KernelProcess;
 import io.github.xiaotong6666.meowscope.trace.RootTraceMain;
 import java.io.*;
@@ -40,7 +41,7 @@ final class RootTraceSession {
     private final Set<String> sent = new HashSet<>();
     private final Map<String, JSONObject> attached = new LinkedHashMap<>();
     private long sequence, dropped;
-    private String state = "STARTING", message = "等待 root 授权与 syscall 正向对照";
+    private String state = "STARTING", message;
     private String failureState, failureMessage;
     private JSONObject ready, stopped, finalReport;
     private boolean stopping;
@@ -49,6 +50,7 @@ final class RootTraceSession {
     RootTraceSession(Context context, String pkg, String numbers, int seconds, Targets targets) throws Exception {
         this.pkg = pkg;
         this.context = context;
+        message = context.getString(R.string.trace_waiting);
         if (seconds < 5 || seconds > 120 || !numbers.matches("[0-9]{1,4}(,[0-9]{1,4}){0,31}"))
             throw new IllegalArgumentException("Invalid syscall set or duration");
         for (String number : numbers.split(","))
@@ -157,7 +159,7 @@ final class RootTraceSession {
                 active = "READY".equals(state);
                 if (stopping) return;
                 if (SystemClock.elapsedRealtime() > deadline) {
-                    fail("ERROR", "采集器租约超时，未收到清理确认");
+                    fail("ERROR", context.getString(R.string.trace_expired));
                     stop();
                     return;
                 }
@@ -171,7 +173,7 @@ final class RootTraceSession {
                 if (sent.contains(instance)) continue;
                 if (target.getLong("startTicks") <= 0) {
                     synchronized (this) {
-                        message = "目标缺少进程创建时间，请重启目标后重新采集";
+                        message = context.getString(R.string.trace_start_missing);
                     }
                     continue;
                 }
@@ -224,7 +226,7 @@ final class RootTraceSession {
                                 throw new SecurityException("Invalid positive control");
                             ready = row;
                             state = stopping ? "STOPPING" : "READY";
-                            message = "正向 syscall enter/exit 已确认；可触发目标操作或启动新进程";
+                            message = context.getString(R.string.trace_ready);
                         } else if ("ATTACHED".equals(type))
                             attached.put(row.getJSONObject("target").getString("instance"), row);
                         else if ("DETACHED".equals(type)) attached.remove(row.getString("instance"));
@@ -268,7 +270,7 @@ final class RootTraceSession {
                 }
                 if (stopped == null) {
                     state = "ERROR";
-                    message = "Root 采集器退出且没有清理确认：" + message;
+                    message = context.getString(R.string.trace_no_cleanup, message);
                 }
                 stopping = true;
             }

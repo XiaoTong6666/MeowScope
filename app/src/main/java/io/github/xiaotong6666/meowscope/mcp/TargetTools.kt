@@ -378,7 +378,7 @@ class TargetTools private constructor(private val context: Context) {
     private fun scriptId(arguments: JsonObject): String {
         require(arguments.containsKey("id") != arguments.containsKey("scriptId")) { "Supply exactly one id or scriptId" }
         return if (arguments.containsKey("id")) {
-            ScriptLibrary.scriptId(string(arguments, "id"))
+            library.scriptId(string(arguments, "id"))
         } else {
             string(arguments, "scriptId").also(ControlProtocol::scriptId)
         }
@@ -416,7 +416,7 @@ class TargetTools private constructor(private val context: Context) {
         val id = string(arguments, "id")
         val input = synchronized(library) {
             val document = library.load(id)
-            if (document.revision != string(arguments, "revision")) throw ScriptLibrary.RevisionConflictException()
+            if (document.revision != string(arguments, "revision")) throw ScriptLibrary.RevisionConflictException(context)
             library.rememberDeployment(id)
             library.openCompiled(id)
         }

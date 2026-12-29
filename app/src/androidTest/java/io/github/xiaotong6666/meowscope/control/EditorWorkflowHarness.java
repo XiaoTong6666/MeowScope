@@ -8,9 +8,13 @@ import android.net.Uri;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
+import io.github.xiaotong6666.meowscope.R;
+import io.github.xiaotong6666.meowscope.bundle.BuildMessages;
 import io.github.xiaotong6666.meowscope.bundle.DexsBundleReader;
 import io.github.xiaotong6666.meowscope.compiler.ScriptCompiler;
 import io.github.xiaotong6666.meowscope.editor.*;
+import io.github.xiaotong6666.meowscope.ui.ComposeUi;
+import io.github.xiaotong6666.meowscope.ui.UiNavigation;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.Callable;
@@ -75,7 +79,7 @@ final class EditorWorkflowHarness {
             if (type == ScriptLibraryActivity.class || type == ControlActivity.class) {
                 // Some OEMs block a background instrumentation UID from opening even its launcher.
                 // Shell opens only existing exported entry points; private editor navigation stays in-app.
-                if (id != null) ScriptLibrary.validateId(id);
+                if (id != null) library.validateId(id);
                 String started = shell("am start -W -f 0x10008000 -n " + MODULE + "/" + type.getName()
                         + (id == null ? "" : " --es documentId " + id));
                 if (!started.contains("Status: ok")) throw new AssertionError("Activity launch failed: " + started);
@@ -109,47 +113,31 @@ final class EditorWorkflowHarness {
         }
     }
 
-    private List<View> views() {
-        List<View> result = new ArrayList<>();
-        collect(activity.getWindow().getDecorView(), result);
-        return result;
+    private List<ComposeUi.Node> views() {
+        return ComposeUi.nodes(activity);
     }
 
-    private void collect(View view, List<View> result) {
-        result.add(view);
-        if (view instanceof ViewGroup)
-            for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++)
-                collect(((ViewGroup) view).getChildAt(i), result);
+    private ComposeUi.Node button(String name) {
+        return ComposeUi.button(activity, name);
     }
 
-    private Button button(String name) {
-        for (View view : views())
-            if (view instanceof Button && name.contentEquals(((Button) view).getText())) return (Button) view;
-        throw new AssertionError("Missing button: " + name);
+    private ComposeUi.Node edit(String tag) {
+        var node = ComposeUi.tag(activity, tag);
+        if (node == null) throw new AssertionError("Missing editor " + tag);
+        return node;
     }
 
-    private EditText edit(String tag) {
-        for (View view : views()) if (view instanceof EditText && tag.equals(view.getTag())) return (EditText) view;
-        throw new AssertionError("Missing editor: " + tag);
+    private UiNavigation navigation() {
+        return new UiNavigation(instrumentation);
     }
 
     private void click(String name) throws Exception {
-        main(() -> {
-            Button button = button(name);
-            check(button.isEnabled(), "Disabled: " + name);
-            check(button.performClick(), "Unhandled click");
-            return null;
-        });
+        navigation().prepare(activity, name);
+        navigation().tap(activity, name);
     }
 
     private String visible() throws Exception {
-        return main(() -> {
-            StringBuilder value = new StringBuilder();
-            for (View view : views())
-                if (view instanceof TextView)
-                    value.append(((TextView) view).getText()).append('\n');
-            return value.toString();
-        });
+        return main(() -> ComposeUi.text(activity));
     }
 
     private void controlClick(String name) throws Exception {
@@ -161,10 +149,10 @@ final class EditorWorkflowHarness {
 
     private void awaitStatus(String state) throws Exception {
         long until = SystemClock.elapsedRealtime() + 5000;
-        String expected = "脚本状态：" + state;
+        String expected = context.getString(R.string.script_state, state);
         String text = visible();
         while (!text.contains(expected) && SystemClock.elapsedRealtime() < until) {
-            controlClick("查询本次脚本状态");
+            controlClick(context.getString(R.string.check_script));
             text = visible();
             if (!text.contains(expected)) Thread.sleep(60);
         }
@@ -262,10 +250,11 @@ final class EditorWorkflowHarness {
 
     private void openDeletedDeployment(String id, String title) throws Exception {
         libraryPage(false);
+        navigation().tap(activity, context.getString(R.string.deleted_deployments));
         var monitor = instrumentation.addMonitor(ControlActivity.class.getName(), null, false);
         try {
             main(() -> {
-                Button record = activity.getWindow().getDecorView().findViewWithTag("deployment-record:" + id);
+                var record = ComposeUi.tag(activity, "deployment-record:" + id);
                 check(record != null && record.isEnabled(), "Deleted deployment is not reachable from the library");
                 check(record.performClick(), "Deleted deployment navigation failed");
                 return null;
@@ -278,28 +267,30 @@ final class EditorWorkflowHarness {
         }
         check(id.equals(activity.getIntent().getStringExtra("documentId")), "Wrong deleted document identity");
         check(title.contentEquals(activity.getTitle()), "Deleted document title lost");
-        check(visible().contains("本地源码已删除"), "Missing deleted-source guidance");
+        check(
+                visible().contains(context.getString(R.string.deployment_record, title)),
+                "Missing deleted-source guidance");
         main(() -> {
-            EditText identity = edit("script-id");
+            var identity = edit("script-id");
             check(
-                    !identity.isEnabled() && ScriptLibrary.scriptId(id).contentEquals(identity.getText()),
+                    !identity.isEnabled() && library.scriptId(id).contentEquals(identity.getText()),
                     "Deleted deployment can switch to another script");
-            for (View view : views())
-                if (view instanceof Button button && view.getVisibility() == View.VISIBLE)
+            for (var button : views())
+                if (button.getClickable())
                     check(
-                            !button.getText().toString().startsWith("部署")
-                                    && !button.getText().toString().equals("选择预编译 .dexs 脚本"),
+                            !button.getText().equals(context.getString(R.string.deploy_selected))
+                                    && !button.getText().equals(context.getString(R.string.choose_bundle)),
                             "Deleted document offers artifact deployment");
             return null;
         });
-        controlClick("查询上次进程退出结果");
+        controlClick(context.getString(R.string.check_exit));
         check(main(() -> !edit("script-id").isEnabled()), "Completing a query unlocked the script identity");
     }
 
     private void deleteAndOpenControls(ScriptLibrary.Document document) throws Exception {
         libraryPage(document.language.nativeCode());
         deleteFromLibrary(document.id);
-        answerDelete(document, "删除本地文件");
+        answerDelete(document, context.getString(R.string.delete_local_files));
         check(!new File(context.getFilesDir(), "scripts-v1/" + document.id).exists(), "Source was retained");
         openDeletedDeployment(document.id, document.title);
         selectTarget();
@@ -307,27 +298,29 @@ final class EditorWorkflowHarness {
 
     private void libraryPage(boolean nativeCode) throws Exception {
         launch(ScriptLibraryActivity.class, null);
-        if (!nativeCode) return;
-        var monitor = instrumentation.addMonitor(ScriptLibraryActivity.class.getName(), null, false);
-        try {
-            click("C/C++ 原生模块");
-            activity = instrumentation.waitForMonitorWithTimeout(monitor, 7000);
-            check(activity != null, "Native module page did not open");
-        } finally {
-            instrumentation.removeMonitor(monitor);
-        }
-        instrumentation.waitForIdleSync();
+        navigation().settle();
+        if (nativeCode) {
+            navigation().tap(activity, context.getString(R.string.tab_configuration));
+            navigation().tap(activity, context.getString(R.string.native_modules));
+        } else navigation().tap(activity, context.getString(R.string.library));
     }
 
     private void deleteFromLibrary(String id) throws Exception {
         // Floating windows on some OEMs can retain focus when am start brings our task forward.
         shell("am task focus " + activity.getTaskId());
         main(() -> {
-            Button delete = activity.getWindow().getDecorView().findViewWithTag("delete-document:" + id);
+            var delete = ComposeUi.tag(activity, "delete-document:" + id);
             check(delete != null && delete.isEnabled(), "Missing visible delete action");
             check(delete.performClick(), "Delete action was not handled");
             return null;
         });
+    }
+
+    private static boolean containsText(android.view.accessibility.AccessibilityNodeInfo node, String text) {
+        if (node == null) return false;
+        if (node.getText() != null && node.getText().toString().contains(text)) return true;
+        for (int i = 0; i < node.getChildCount(); i++) if (containsText(node.getChild(i), text)) return true;
+        return false;
     }
 
     private android.view.accessibility.AccessibilityNodeInfo deletionDialog(ScriptLibrary.Document document)
@@ -346,9 +339,8 @@ final class EditorWorkflowHarness {
             for (var root : roots) {
                 if (root != null
                         && MODULE.equals(root.getPackageName())
-                        && !root.findAccessibilityNodeInfosByText("删除脚本？").isEmpty()
-                        && !root.findAccessibilityNodeInfosByText(document.title)
-                                .isEmpty()) return root;
+                        && containsText(root, context.getString(R.string.delete_script_title))
+                        && containsText(root, document.title)) return root;
             }
             Thread.sleep(40);
         } while (SystemClock.elapsedRealtime() < deadline);
@@ -357,16 +349,12 @@ final class EditorWorkflowHarness {
     }
 
     private void answerDelete(ScriptLibrary.Document document, String answer) throws Exception {
-        var dialog = deletionDialog(document);
-        for (var node : dialog.findAccessibilityNodeInfosByText(answer))
-            if (answer.contentEquals(node.getText()) && node.isEnabled() && node.isClickable()) {
-                check(
-                        node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK),
-                        "Deletion confirmation action failed");
-                instrumentation.waitForIdleSync();
-                return;
-            }
-        throw new AssertionError("Deletion confirmation missing action: " + answer);
+        deletionDialog(document);
+        navigation().tap(activity, answer);
+        long until = SystemClock.elapsedRealtime() + 5000;
+        while (visible().contains(context.getString(R.string.delete_script_title))
+                && SystemClock.elapsedRealtime() < until) navigation().settle();
+        navigation().settle();
     }
 
     private void libraryManagement() throws Exception {
@@ -399,17 +387,16 @@ final class EditorWorkflowHarness {
                 }
                 libraryPage(language.nativeCode());
                 deleteFromLibrary(document.id);
-                answerDelete(document, "取消");
+                answerDelete(document, context.getString(R.string.cancel));
                 check(library.load(document.id).revision.equals(document.revision), "Cancel deleted or changed source");
                 deleteFromLibrary(document.id);
-                answerDelete(document, "删除");
+                answerDelete(document, context.getString(R.string.delete));
                 check(
                         !new File(context.getFilesDir(), "scripts-v1/" + document.id).exists(),
                         "Deleted document retained source, artifact or attachments");
                 String id = document.id;
                 check(
-                        main(() ->
-                                activity.getWindow().getDecorView().findViewWithTag("delete-document:" + id) == null),
+                        main(() -> ComposeUi.tag(activity, "delete-document:" + id) == null),
                         "Deleted row remained visible");
                 var late = ScriptCompiler.Result.deserialize(
                         "{\"success\":false,\"canceled\":false,\"problems\":[]}", context.getCacheDir());
@@ -428,15 +415,15 @@ final class EditorWorkflowHarness {
             libraryPage(false);
             launch(ScriptEditorActivity.class, compiling.id);
             compiler.compile(compiling);
-            click("删除脚本");
+            click(context.getString(R.string.delete_script));
             check(
-                    !deletionDialog(compiling)
-                            .findAccessibilityNodeInfosByText("编译也会取消")
-                            .isEmpty(),
+                    containsText(deletionDialog(compiling), context.getString(R.string.delete_cancels_compile)),
                     "Compile cancellation missing from confirmation");
-            answerDelete(compiling, "删除");
+            answerDelete(compiling, context.getString(R.string.delete));
             drain(compiling.id);
-            check(compiler.message(compiling.id).contains("已取消"), "Deleting did not cancel compilation");
+            check(
+                    compiler.message(compiling.id).contains(context.getString(R.string.compile_canceled)),
+                    "Deleting did not cancel compilation");
             check(
                     !new File(context.getFilesDir(), "scripts-v1/" + compiling.id).exists(),
                     "Compiler recreated deleted source");
@@ -448,7 +435,7 @@ final class EditorWorkflowHarness {
             check(sessions(unconfirmed.id).getAll().isEmpty(), "First deployment already has a remote identity");
             libraryPage(false);
             deleteFromLibrary(unconfirmed.id);
-            answerDelete(unconfirmed, "删除本地文件");
+            answerDelete(unconfirmed, context.getString(R.string.delete_local_files));
             check(
                     library.deletedDeployments().containsKey(unconfirmed.id),
                     "In-flight first deployment lost its entry");
@@ -474,13 +461,11 @@ final class EditorWorkflowHarness {
             libraryPage(false);
             deleteFromLibrary(deployed.id);
             check(
-                    !deletionDialog(deployed)
-                            .findAccessibilityNodeInfosByText("不会停止")
-                            .isEmpty(),
+                    containsText(deletionDialog(deployed), context.getString(R.string.delete_keeps_deployment)),
                     "Local deletion implied remote stop");
             var monitor = instrumentation.addMonitor(ControlActivity.class.getName(), null, false);
             try {
-                answerDelete(deployed, "管理部署");
+                answerDelete(deployed, context.getString(R.string.manage_deployments));
                 activity = instrumentation.waitForMonitorWithTimeout(monitor, 7000);
                 check(
                         activity != null
@@ -492,7 +477,7 @@ final class EditorWorkflowHarness {
             check(library.load(deployed.id).revision.equals(deployed.revision), "Managing deployment deleted source");
             libraryPage(false);
             deleteFromLibrary(deployed.id);
-            answerDelete(deployed, "删除本地文件");
+            answerDelete(deployed, context.getString(R.string.delete_local_files));
             check(
                     sessions(deployed.id).getString("selectedScriptId", "").equals(deployed.scriptId()),
                     "Local deletion discarded deployment tracking");
@@ -532,11 +517,16 @@ final class EditorWorkflowHarness {
                 check(
                         sessions(id).getString("latest." + key, "").equals(restored.getString(key)),
                         "Restart lost the exact deployed " + key);
+            navigation().prepare(activity, context.getString(R.string.stop_script));
             check(
-                    main(() -> button("停止本次脚本").isEnabled()
-                            && button("停用启动配置并停止脚本").isEnabled()
-                            && button("查询本次脚本状态").isEnabled()),
-                    "Deleted deployment management is disabled");
+                    main(() -> button(context.getString(R.string.stop_script)).isEnabled()
+                            && button(context.getString(R.string.check_script)).isEnabled()),
+                    "Deleted session management is disabled");
+            navigation().prepare(activity, context.getString(R.string.disable_startup));
+            check(
+                    main(() ->
+                            button(context.getString(R.string.disable_startup)).isEnabled()),
+                    "Deleted startup management is disabled");
         } finally {
             removeDocument(id);
             proof.edit().clear().commit();
@@ -551,19 +541,21 @@ final class EditorWorkflowHarness {
     private void selectTarget() throws Exception {
         long until = SystemClock.elapsedRealtime() + 15000;
         do {
-            controlClick("刷新连接与目标");
-            if (main(() -> {
-                for (View view : views())
-                    if (view instanceof Spinner) {
-                        Spinner picker = (Spinner) view;
-                        for (int i = 0; i < picker.getCount(); i++)
-                            if (picker.getItemAtPosition(i).toString().startsWith(TARGET + " /")) {
-                                picker.setSelection(i);
-                                return true;
-                            }
-                    }
-                return false;
-            })) return;
+            controlClick(context.getString(R.string.refresh_targets));
+            if (main(() -> ComposeUi.tag(activity, "target-picker") != null)) {
+                navigation().tag(activity, "target-picker");
+                String label = main(() -> views().stream()
+                        .filter(ComposeUi.Node::getClickable)
+                        .flatMap(node -> node.getLabels().stream())
+                        .filter(text -> text.startsWith(TARGET + " /"))
+                        .findFirst()
+                        .orElse(null));
+                if (label != null) {
+                    navigation().tap(activity, label);
+                    return;
+                }
+                navigation().tap(activity, context.getString(R.string.back));
+            }
             Thread.sleep(80);
         } while (SystemClock.elapsedRealtime() < until);
         throw new AssertionError("Secondary not in target picker: " + visible());
@@ -571,11 +563,11 @@ final class EditorWorkflowHarness {
 
     private void deploy(String id, int version) throws Exception {
         controls(id);
-        controlClick("部署所选脚本");
+        controlClick(context.getString(R.string.deploy_selected));
         long until = SystemClock.elapsedRealtime() + 15000;
         while (sessions(id).contains("pending.requestId") && SystemClock.elapsedRealtime() < until) {
             Thread.sleep(80);
-            controlClick("查询本次脚本状态");
+            controlClick(context.getString(R.string.check_script));
         }
         check(!sessions(id).contains("pending.requestId"), "Deployment unconfirmed: " + visible());
         check(
@@ -599,10 +591,10 @@ final class EditorWorkflowHarness {
             prior.edit().clear().commit();
         }
         check(value().equals("MEOWSCOPE_DEPLOYMENT_TARGETx"), "Baseline");
-        launch(ScriptLibraryActivity.class, null);
+        libraryPage(false);
         var monitor = instrumentation.addMonitor(ScriptEditorActivity.class.getName(), null, false);
         try {
-            click("新建 " + language.label + " 脚本");
+            click(context.getString(R.string.create_script, language.label));
             activity = instrumentation.waitForMonitorWithTimeout(monitor, 7000);
             check(activity != null, "New script editor did not open");
             instrumentation.waitForIdleSync();
@@ -615,12 +607,12 @@ final class EditorWorkflowHarness {
             edit("source").setText(source(1));
             return null;
         });
-        click("保存源码");
+        click(context.getString(R.string.save_source));
         check(library.load(id).source.equals(source(1)), "Widget save lost source");
         check(library.load(id).language == language, "Wrong persisted source language");
         launch(ScriptEditorActivity.class, id);
         check(main(() -> edit("source").getText().toString().equals(source(1))), "Reopen lost source");
-        click("保存并编译");
+        click(context.getString(R.string.save_compile));
         compiled(id);
         deploy(id, 1);
         check(
@@ -656,7 +648,7 @@ final class EditorWorkflowHarness {
             drain(doc.id);
             check(!library.load(doc.id).compiled(), "Stale compilation published");
             check(
-                    compiler.message(doc.id).contains("源码已变化"),
+                    compiler.message(doc.id).contains(context.getString(R.string.compile_superseded)),
                     "Stale compile not explained: " + compiler.message(doc.id));
             // Activity recreation preserves unsaved text while a compile remains application-owned.
             launch(ScriptEditorActivity.class, doc.id);
@@ -704,7 +696,7 @@ final class EditorWorkflowHarness {
                                     : "package scripts\nclass Main {\n val broken: Int = \"wrong\"\n}\n");
             return null;
         });
-        click("保存并编译");
+        click(context.getString(R.string.save_compile));
         drain(id);
         var failed = library.load(id);
         check(!failed.compiled(), "Failed source retains deployable binary");
@@ -718,37 +710,36 @@ final class EditorWorkflowHarness {
         while (!visible().contains(language.name() + " ERROR · 3:") && SystemClock.elapsedRealtime() < diagnosticsBy)
             Thread.sleep(40);
         main(() -> {
-            for (View view : views())
-                if (view instanceof TextView
-                        && ((TextView) view).getText().toString().contains(language.name() + " ERROR · 3:")) {
+            for (var view : views())
+                if (view.getClickable() && view.getText().contains(language.name() + " ERROR · 3:")) {
                     view.performClick();
-                    check(
-                            edit("source").getSelectionStart()
-                                    >= edit("source")
-                                            .getText()
-                                            .toString()
-                                            .indexOf(
-                                                    "\n",
-                                                    edit("source")
-                                                                    .getText()
-                                                                    .toString()
-                                                                    .indexOf("\n")
-                                                            + 1),
-                            "Diagnostic did not locate source");
                     return null;
                 }
             throw new AssertionError("No clickable diagnostic");
         });
+        navigation().settle();
+        main(() -> {
+            check(
+                    edit("source").getSelectionStart()
+                            >= edit("source")
+                                    .getText()
+                                    .toString()
+                                    .indexOf(
+                                            "\n",
+                                            edit("source").getText().toString().indexOf("\n") + 1),
+                    "Diagnostic did not locate source");
+            return null;
+        });
         controls(id);
-        controlClick("部署所选脚本");
-        check(visible().contains("尚未编译成功"), "Stale artifact not refused");
+        controlClick(context.getString(R.string.deploy_selected));
+        check(visible().contains(context.getString(R.string.compile_first)), "Stale artifact not refused");
         check(value().equals("phone-v1{MEOWSCOPE_DEPLOYMENT_TARGETx}"), "Compile failure changed running hook");
         launch(ScriptEditorActivity.class, id);
         main(() -> {
             edit("source").setText(source(2));
             return null;
         });
-        click("保存并编译");
+        click(context.getString(R.string.save_compile));
         compiled(id);
         deploy(id, 2);
         check(
@@ -757,31 +748,33 @@ final class EditorWorkflowHarness {
         var other = library.create(language);
         try {
             controls(other.id);
-            controlClick("停止本次脚本");
-            check(visible().contains("没有本次部署"), "Other document borrowed active session");
+            controlClick(context.getString(R.string.stop_script));
+            check(
+                    visible().contains(context.getString(R.string.no_current_script)),
+                    "Other document borrowed active session");
             check(value().equals("phone-v2{MEOWSCOPE_DEPLOYMENT_TARGETx}"), "Other document stopped first");
         } finally {
             library.delete(other.id);
         }
         deleteAndOpenControls(library.load(id));
-        controlClick("停止本次脚本");
+        controlClick(context.getString(R.string.stop_script));
         awaitStatus("STOPPED");
         check(value().equals("MEOWSCOPE_DEPLOYMENT_TARGETx"), "Stop did not restore original");
         var monitor = instrumentation.addMonitor(TargetLogsActivity.class.getName(), null, false);
         try {
-            click("打开目标日志页");
+            click(context.getString(R.string.open_logs));
             activity = instrumentation.waitForMonitorWithTimeout(monitor, 7000);
             check(activity != null, "Logs page did not open");
             for (int page = 0; page < 8; page++) {
                 long until = SystemClock.elapsedRealtime() + 5000;
-                while (!main(() -> button("读取下一页 / 刷新").isEnabled()) && SystemClock.elapsedRealtime() < until)
-                    Thread.sleep(40);
+                while (!main(() -> button(context.getString(R.string.read_next)).isEnabled())
+                        && SystemClock.elapsedRealtime() < until) Thread.sleep(40);
                 String text = visible();
                 if (text.contains("EDITOR_ENTRY_phone-v1")
                         && text.contains("EDITOR_ENTRY_phone-v2")
                         && text.contains("EDITOR_CLOSED_phone-v2")
                         && text.contains("EDITOR_STOP")) break;
-                controlClick("读取下一页 / 刷新");
+                controlClick(context.getString(R.string.read_next));
             }
             String text = visible();
             check(
@@ -803,7 +796,7 @@ final class EditorWorkflowHarness {
         var result = new Instrumentation.ActivityResult(Activity.RESULT_OK, new Intent().setData(uri));
         var monitor = instrumentation.addMonitor(filter, result, true);
         try {
-            click("添加原生库 (.so)");
+            click(context.getString(R.string.add_library));
             check(monitor.getHits() == 1, "Native picker did not open");
         } finally {
             instrumentation.removeMonitor(monitor);
@@ -816,32 +809,25 @@ final class EditorWorkflowHarness {
         long until = SystemClock.elapsedRealtime() + 15000;
         while (!visible().contains(expected) && SystemClock.elapsedRealtime() < until) Thread.sleep(40);
         check(visible().contains(expected), "Native import not acknowledged: " + visible());
-        check(main(() -> button("添加原生库 (.so)").isEnabled()), "Native import did not release UI");
+        check(
+                main(() -> button(context.getString(R.string.add_library)).isEnabled()),
+                "Native import did not release UI");
     }
 
     private void nativeEntry(String abi) throws Exception {
-        main(() -> {
-            for (View view : views())
-                if (view instanceof CheckBox
-                        && ("native-entry:" + abi + "/libmeowscope_lsp_fixture.so").equals(view.getTag())) {
-                    boolean checked = ((CheckBox) view).isChecked();
-                    view.performClick();
-                    check(((CheckBox) view).isChecked() != checked, "Native entry toggle not handled");
-                    return null;
-                }
-            throw new AssertionError("Missing native entry checkbox");
-        });
+        String tag = "native-entry:" + abi + "/libmeowscope_lsp_fixture.so";
+        boolean checked = main(() -> ComposeUi.tag(activity, tag).isChecked());
+        navigation().tag(activity, tag);
+        check(main(() -> ComposeUi.tag(activity, tag).isChecked()) != checked, "Native entry toggle not handled");
     }
 
     private void deploymentMode(int position) throws Exception {
-        main(() -> {
-            for (View view : views())
-                if ("deployment-mode".equals(view.getTag())) {
-                    ((Spinner) view).setSelection(position);
-                    return null;
-                }
-            throw new AssertionError("Missing deployment mode");
-        });
+        navigation().prepare(activity, context.getString(R.string.deploy_selected));
+        navigation()
+                .select(
+                        activity,
+                        "deployment-mode",
+                        context.getResources().getStringArray(R.array.deployment_modes)[position]);
     }
 
     private String nativeSource() {
@@ -885,13 +871,16 @@ final class EditorWorkflowHarness {
     private void restartNativeDeployment() throws Exception {
         String instance = target.getString("instance");
         deploymentMode(2);
-        controlClick("部署所选脚本");
+        controlClick(context.getString(R.string.deploy_selected));
         long exitedBy = SystemClock.elapsedRealtime() + 10000;
-        while (!visible().contains("已确认所选进程退出") && SystemClock.elapsedRealtime() < exitedBy) {
+        while (!visible().contains(UiNavigation.prefix(context, R.string.process_exited))
+                && SystemClock.elapsedRealtime() < exitedBy) {
             Thread.sleep(60);
-            controlClick("查询上次进程退出结果");
+            controlClick(context.getString(R.string.check_exit));
         }
-        check(visible().contains("已确认所选进程退出"), "Native restart not confirmed: " + visible());
+        check(
+                visible().contains(UiNavigation.prefix(context, R.string.process_exited)),
+                "Native restart not confirmed: " + visible());
         shell("am start -W -n " + TARGET + "/.SecondaryActivity");
         waitTarget();
         if (Build.VERSION.SDK_INT >= 36) shell("am unfreeze --sticky " + target.getInt("pid"));
@@ -902,7 +891,7 @@ final class EditorWorkflowHarness {
         controls(id);
         long adoptedBy = SystemClock.elapsedRealtime() + 10000;
         do {
-            controlClick("接管目标已有脚本");
+            controlClick(context.getString(R.string.take_over));
             if (target.getString("instance").equals(sessions(id).getString("latest.instance", ""))) break;
             Thread.sleep(60);
         } while (SystemClock.elapsedRealtime() < adoptedBy);
@@ -996,18 +985,14 @@ final class EditorWorkflowHarness {
     private void nativeSourceEditor() throws Exception {
         launch(ScriptLibraryActivity.class, null);
         check(!visible().contains("DartPlant"), "DartPlant remains a top-level entry");
-        var monitor = instrumentation.addMonitor(ScriptLibraryActivity.class.getName(), null, false);
+        navigation().tap(activity, context.getString(R.string.tab_configuration));
+        navigation().tap(activity, context.getString(R.string.native_modules));
+        check(
+                visible().contains(context.getString(R.string.prebuilt_dartplant)),
+                "Missing secondary native import entry");
+        var monitor = instrumentation.addMonitor(ScriptEditorActivity.class.getName(), null, false);
         try {
-            click("C/C++ 原生模块");
-            activity = instrumentation.waitForMonitorWithTimeout(monitor, 7000);
-            check(activity != null, "Native module page did not open");
-        } finally {
-            instrumentation.removeMonitor(monitor);
-        }
-        check(visible().contains("预编译 .so / DartPlant"), "Missing secondary native import entry");
-        monitor = instrumentation.addMonitor(ScriptEditorActivity.class.getName(), null, false);
-        try {
-            click("新建 " + language.label + " 模块");
+            click(context.getString(R.string.create_module, language.label));
             activity = instrumentation.waitForMonitorWithTimeout(monitor, 7000);
             check(activity != null, "Native source editor did not open");
         } finally {
@@ -1018,11 +1003,10 @@ final class EditorWorkflowHarness {
         try {
             check(document.language == language, "Wrong native source language");
             main(() -> {
-                ((EditText) activity.getWindow().getDecorView().findViewWithTag("source"))
-                        .setText(compiledNativeSource());
+                ComposeUi.tag(activity, "source").setText(compiledNativeSource());
                 return null;
             });
-            click("保存并编译");
+            click(context.getString(R.string.save_compile));
             compiled(id);
             try (InputStream input = library.openCompiled(id)) {
                 var libraries = new DexsBundleReader()
@@ -1033,7 +1017,7 @@ final class EditorWorkflowHarness {
             }
             controls(id);
             deploymentMode(0);
-            controlClick("部署所选脚本");
+            controlClick(context.getString(R.string.deploy_selected));
             awaitStatus("ACTIVE");
             nativeSourceLoaded(false);
             independentNativeSource(document.entry);
@@ -1042,12 +1026,16 @@ final class EditorWorkflowHarness {
             nativeSourceLoaded(true);
             adoptStartup(id);
             deleteAndOpenControls(library.load(id));
-            controlClick("查询启动配置");
-            check(visible().contains("已安排："), "Deleting native source disabled its startup profile");
-            controlClick("停止本次脚本");
+            controlClick(context.getString(R.string.check_startup));
+            check(
+                    visible().contains(UiNavigation.prefix(context, R.string.startup_scheduled)),
+                    "Deleting native source disabled its startup profile");
+            controlClick(context.getString(R.string.stop_script));
             awaitStatus("STOPPED");
-            controlClick("查询启动配置");
-            check(visible().contains("此脚本没有启动配置"), "Deleted native deployment could not disable startup");
+            controlClick(context.getString(R.string.check_startup));
+            check(
+                    visible().contains(context.getString(R.string.startup_missing)),
+                    "Deleted native deployment could not disable startup");
         } finally {
             compiler.cancel(id);
             drain(id);
@@ -1065,10 +1053,10 @@ final class EditorWorkflowHarness {
             String instance = target.getString("instance");
             controls(document.id);
             deploymentMode(0);
-            controlClick("部署所选脚本");
+            controlClick(context.getString(R.string.deploy_selected));
             awaitStatus("ACTIVE");
             check(instance.equals(target.getString("instance")), "Second native document required a process restart");
-            controlClick("停止本次脚本");
+            controlClick(context.getString(R.string.stop_script));
             awaitStatus("STOPPED");
         } finally {
             compiler.cancel(document.id);
@@ -1099,24 +1087,26 @@ final class EditorWorkflowHarness {
             library.save(id, "Native editor acceptance", "payload.NativeScript", nativeSource());
             launch(ScriptLibraryActivity.class, null);
             launch(ScriptEditorActivity.class, id);
-            nativeImport("invalid/libbroken.so", "原生库导入失败");
+            nativeImport("invalid/libbroken.so", UiNavigation.prefix(context, R.string.native_import_failed));
             check(library.load(id).nativeLibraries.isEmpty(), "Invalid ELF was stored");
-            nativeImport(abi + "/" + name, "已添加 " + name);
+            nativeImport(abi + "/" + name, context.getString(R.string.library_added, name));
             check(library.load(id).nativeLibraries.size() == 1, "Native attachment not persisted");
             String revision = library.load(id).revision;
-            nativeImport(otherAbi + "/" + name, "已添加 " + name);
+            nativeImport(otherAbi + "/" + name, context.getString(R.string.library_added, name));
             check(library.load(id).nativeLibraries.size() == 2, "Second ABI not persisted");
             check(!revision.equals(library.load(id).revision), "Adding an ABI did not change revision");
             nativeEntry(abi);
             check(library.load(id).nativeLibraries.stream().noneMatch(file -> file.entry), "Entry flags differ by ABI");
-            click("保存并编译");
+            click(context.getString(R.string.save_compile));
             drain(id);
             check(!library.load(id).compiled(), "Bundle without native entry compiled");
-            check(compiler.message(id).contains("至少选择一个"), "Missing entry not explained: " + compiler.message(id));
+            check(
+                    compiler.message(id).contains(BuildMessages.message("native_entry_required")),
+                    "Missing entry not explained: " + compiler.message(id));
             nativeEntry(abi);
-            click("移除 " + name + " (" + otherAbi + ")");
+            click(context.getString(R.string.remove_library, name, otherAbi));
             check(library.load(id).nativeLibraries.size() == 1, "ABI removal failed");
-            click("保存并编译");
+            click(context.getString(R.string.save_compile));
             compiled(id);
             try (InputStream input = library.openCompiled(id)) {
                 var libraries = new DexsBundleReader()
@@ -1129,11 +1119,11 @@ final class EditorWorkflowHarness {
                         "Wrong packed native ABI/entry");
             }
             String artifact = library.load(id).artifactHash;
-            nativeImport("invalid/libbroken.so", "原生库导入失败");
+            nativeImport("invalid/libbroken.so", UiNavigation.prefix(context, R.string.native_import_failed));
             check(
                     library.load(id).compiled() && artifact.equals(library.load(id).artifactHash),
                     "Failed import changed artifact");
-            nativeImport(abi + "/" + name, "已添加 " + name);
+            nativeImport(abi + "/" + name, context.getString(R.string.library_added, name));
             check(library.load(id).compiled(), "Identical native import invalidated artifact");
             idlePending = true;
             selectNative(idleUri);
@@ -1147,10 +1137,13 @@ final class EditorWorkflowHarness {
                             .call(idleUri, "status", null, null)
                             .getBoolean("opened"),
                     "Idle native reader not opened");
-            click("取消原生库导入");
+            click(context.getString(R.string.cancel_native_import));
             long canceledBy = SystemClock.elapsedRealtime() + 5000;
-            while (!visible().contains("原生库导入已取消") && SystemClock.elapsedRealtime() < canceledBy) Thread.sleep(40);
-            check(visible().contains("原生库导入已取消"), "Native cancellation stuck: " + visible());
+            while (!visible().contains(context.getString(R.string.native_import_canceled))
+                    && SystemClock.elapsedRealtime() < canceledBy) Thread.sleep(40);
+            check(
+                    visible().contains(context.getString(R.string.native_import_canceled)),
+                    "Native cancellation stuck: " + visible());
             check(
                     context.getContentResolver()
                             .call(idleUri, "status", null, null)
@@ -1165,23 +1158,22 @@ final class EditorWorkflowHarness {
             }
             drain(id);
             check(
-                    !library.load(id).compiled() && compiler.message(id).contains("源码已变化"),
+                    !library.load(id).compiled()
+                            && compiler.message(id).contains(context.getString(R.string.compile_superseded)),
                     "Stale native configuration was published: " + compiler.message(id));
             library.nativeEntry(id, name, true);
             launch(ScriptEditorActivity.class, id);
-            click("保存并编译");
+            click(context.getString(R.string.save_compile));
             compiled(id);
             controls(id);
+            navigation().prepare(activity, context.getString(R.string.deploy_selected));
             check(
-                    main(() -> {
-                        for (View view : views())
-                            if ("deployment-mode".equals(view.getTag()))
-                                return ((Spinner) view).getSelectedItemPosition() == 1;
-                        return false;
-                    }),
+                    main(() -> ComposeUi.tag(activity, "deployment-mode")
+                            .getText()
+                            .contains(context.getResources().getStringArray(R.array.deployment_modes)[1])),
                     "Native document did not default to startup deployment");
             deploymentMode(0);
-            controlClick("部署所选脚本");
+            controlClick(context.getString(R.string.deploy_selected));
             awaitStatus("ACTIVE");
             check(value().equals("native-2{MEOWSCOPE_DEPLOYMENT_TARGETx}"), "Native/JNI live deployment failed");
             restartNativeDeployment();
@@ -1192,7 +1184,7 @@ final class EditorWorkflowHarness {
                     phases.getStringArrayList("events").contains("application-constructor=native-editor"),
                     "Native startup was too late: " + phases);
             adoptStartup(id);
-            controlClick("停止本次脚本");
+            controlClick(context.getString(R.string.stop_script));
             awaitStatus("STOPPED");
             check(value().equals("MEOWSCOPE_DEPLOYMENT_TARGETx"), "Native script stop did not clean managed hooks");
         } catch (Exception | Error failure) {

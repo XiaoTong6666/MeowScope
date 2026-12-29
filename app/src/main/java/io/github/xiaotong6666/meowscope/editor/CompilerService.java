@@ -7,6 +7,7 @@ import android.os.IBinder;
 import android.os.Process;
 import android.os.RemoteException;
 import dalvik.system.DexClassLoader;
+import io.github.xiaotong6666.meowscope.R;
 import io.github.xiaotong6666.meowscope.compiler.NativeCompiler;
 import io.github.xiaotong6666.meowscope.compiler.ScriptCompiler;
 import java.io.*;
@@ -23,7 +24,7 @@ public final class CompilerService extends Service {
         public boolean compile(String id, String language, String entry, String source, ICompilerReply reply)
                 throws RemoteException {
             checkCaller();
-            ScriptLibrary.validateId(id);
+            ScriptLibrary.get(CompilerService.this).validateId(id);
             if (reply == null) throw new IllegalArgumentException("Missing compiler reply");
             if (!accepted.compareAndSet(false, true)) return false;
             IBinder.DeathRecipient ownerDied = CompilerService::exit;
@@ -87,7 +88,8 @@ public final class CompilerService extends Service {
             }
             ScriptCompiler.Result result;
             if (language.nativeCode()) {
-                if (android.os.Build.VERSION.SDK_INT < 29) throw new IOException("原生编译需要 Android 10 或更新版本");
+                if (android.os.Build.VERSION.SDK_INT < 29)
+                    throw new IOException(getString(R.string.native_android_version));
                 File distribution = library("native-toolchain.zip");
                 File toolchain = NativeCompiler.unpack(
                         distribution, new File(getNoBackupFilesDir(), "native-toolchain-v1"), sha256(distribution));
@@ -144,7 +146,7 @@ public final class CompilerService extends Service {
         Files.createDirectories(directory.toPath());
         String expected;
         try (InputStream input = getAssets().open("compiler/" + name + ".sha256")) {
-            expected = new String(ScriptLibrary.readBounded(input, 128), StandardCharsets.US_ASCII).trim();
+            expected = new String(ScriptLibrary.readBounded(this, input, 128), StandardCharsets.US_ASCII).trim();
         }
         File output = new File(directory, name);
         if (output.isFile() && expected.equals(sha256(output)) && !output.canWrite()) return output;
@@ -157,8 +159,8 @@ public final class CompilerService extends Service {
                 int count;
                 while ((count = input.read(buffer)) != -1) stream.write(buffer, 0, count);
             }
-            if (!expected.equals(sha256(temporary))) throw new IOException("编译依赖校验失败");
-            if (!temporary.setReadOnly()) throw new IOException("编译依赖无法设为只读");
+            if (!expected.equals(sha256(temporary))) throw new IOException(getString(R.string.dependency_check_failed));
+            if (!temporary.setReadOnly()) throw new IOException(getString(R.string.dependency_read_only_failed));
             Files.move(temporary.toPath(), output.toPath(), StandardCopyOption.REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(temporary.toPath());

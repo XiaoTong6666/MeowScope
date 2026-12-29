@@ -5,10 +5,8 @@ import android.content.*;
 import android.os.*;
 import android.util.AtomicFile;
 import android.view.View;
-import android.view.ViewGroup;
-import android.widget.Button;
-import android.widget.EditText;
 import io.github.libxposed.service.XposedService;
+import io.github.xiaotong6666.meowscope.R;
 import io.github.xiaotong6666.meowscope.bundle.DexsBundleReader;
 import io.github.xiaotong6666.meowscope.compiler.ScriptCompiler;
 import io.github.xiaotong6666.meowscope.control.ControlState;
@@ -17,6 +15,8 @@ import io.github.xiaotong6666.meowscope.editor.ScriptEditorActivity;
 import io.github.xiaotong6666.meowscope.editor.ScriptLibrary;
 import io.github.xiaotong6666.meowscope.protocol.ArtifactFile;
 import io.github.xiaotong6666.meowscope.protocol.StartupProfile;
+import io.github.xiaotong6666.meowscope.ui.ComposeUi;
+import io.github.xiaotong6666.meowscope.ui.UiNavigation;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
@@ -216,8 +216,8 @@ public final class McpHarness {
 
     public static Bundle cleanup(Instrumentation instrumentation, Bundle arguments) throws Exception {
         String run = arguments.getString("mcpRun", "");
-        ScriptLibrary.validateId(run);
         Context context = instrumentation.getTargetContext();
+        ScriptLibrary.get(context).validateId(run);
         File receipt = new File(context.getCacheDir(), "mcp-" + run + ".json");
         int deleted = 0;
         if (receipt.exists()) {
@@ -313,7 +313,7 @@ public final class McpHarness {
             long visibleDeadline = SystemClock.elapsedRealtime() + 5000;
             do {
                 instrumentation.runOnMainSync(() -> {
-                    View copy = activity.getWindow().getDecorView().findViewWithTag("mcp-copy");
+                    var copy = ComposeUi.tag(activity, "mcp-copy");
                     visible.set(copy != null && copy.isEnabled());
                 });
                 if (!visible.get()) SystemClock.sleep(50);
@@ -348,6 +348,7 @@ public final class McpHarness {
                     }
                     localSource = library.load(editingId).source + "\n// unsaved UI change\n";
                     instrumentation.runOnMainSync(() -> editorSource().setText(localSource));
+                    new UiNavigation(instrumentation).settle();
                     publish(ready, "editor-open", source);
                 } else if ("verify-editor".equals(action)) {
                     var remote = library.load(editingId);
@@ -356,21 +357,34 @@ public final class McpHarness {
                         check(
                                 localSource.contentEquals(editorSource().getText()),
                                 "Remote refresh overwrote UI buffer");
-                        check(button(editor.getWindow().getDecorView(), "保存源码").performClick(), "Save click failed");
+                        check(
+                                button(editor.getWindow().getDecorView(), context.getString(R.string.save_source))
+                                        .performClick(),
+                                "Save click failed");
                     });
                     check(
                             remote.editRevision().equals(library.load(editingId).editRevision()),
                             "Stale UI save overwrote remote edit");
+                    new UiNavigation(instrumentation).settle();
                     instrumentation.runOnMainSync(() -> {
                         // Match the external content, then explicitly reload its saved edit identity.
                         editorSource().setText(remote.source);
+                    });
+                    new UiNavigation(instrumentation).settle();
+                    instrumentation.runOnMainSync(() -> {
                         check(
-                                button(editor.getWindow().getDecorView(), "重新读取已保存源码")
+                                button(
+                                                editor.getWindow().getDecorView(),
+                                                context.getString(R.string.reload_saved_source))
                                         .performClick(),
                                 "Reload click failed");
-                        editorSource().append("\n// saved UI change\n");
+                    });
+                    new UiNavigation(instrumentation).settle();
+                    instrumentation.runOnMainSync(() -> editorSource().append("\n// saved UI change\n"));
+                    new UiNavigation(instrumentation).settle();
+                    instrumentation.runOnMainSync(() -> {
                         check(
-                                button(editor.getWindow().getDecorView(), "保存源码")
+                                button(editor.getWindow().getDecorView(), context.getString(R.string.save_source))
                                         .performClick(),
                                 "Fresh save click failed");
                     });
@@ -384,7 +398,7 @@ public final class McpHarness {
                     String[] ids = action.substring(6).split(",");
                     check(ids.length <= 8, "Too many client fixture documents");
                     for (String id : ids) {
-                        ScriptLibrary.validateId(id);
+                        library.validateId(id);
                         check(
                                 library.list().stream().noneMatch(item -> item.id.equals(id)),
                                 "Fixture identity already exists");
@@ -487,18 +501,12 @@ public final class McpHarness {
         }
     }
 
-    private EditText editorSource() {
-        return editor.getWindow().getDecorView().findViewWithTag("source");
+    private ComposeUi.Node editorSource() {
+        return ComposeUi.tag(editor, "source");
     }
 
-    private static Button button(View view, String text) {
-        if (view instanceof Button result && text.contentEquals(result.getText())) return result;
-        if (view instanceof ViewGroup group)
-            for (int i = 0; i < group.getChildCount(); i++) {
-                Button result = button(group.getChildAt(i), text);
-                if (result != null) return result;
-            }
-        return null;
+    private static ComposeUi.Node button(View view, String text) {
+        return ComposeUi.button(view, text);
     }
 
     private static void restoreImportedSelection(Context context, JSONObject selection) throws Exception {
@@ -534,7 +542,7 @@ public final class McpHarness {
         String pkg = context.getPackageName() + ".secondary";
         for (String id : documents)
             if (ScriptLibrary.get(context).hasDeploymentRecord(id))
-                control.disableStartup(pkg, pkg, ScriptLibrary.scriptId(id));
+                control.disableStartup(pkg, pkg, ScriptLibrary.get(context).scriptId(id));
         for (Bundle target : control.inventory().<Bundle>getParcelableArrayList("targets"))
             if (pkg.equals(target.getString("package"))) control.terminateTarget(target.getString("instance"));
         Set<String> referenced = new HashSet<>();

@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.os.*;
 import android.util.Log;
 import io.github.xiaotong6666.meowscope.protocol.*;
+import io.github.xiaotong6666.meowscope.test.R;
 import java.io.*;
 import java.util.*;
 
@@ -272,9 +273,10 @@ public final class ControlInstrumentation extends Instrumentation {
             android.view.accessibility.AccessibilityNodeInfo node) {
         if (node == null) return null;
         String text = node.getText() == null ? "" : node.getText().toString().trim();
-        boolean chinese = text.startsWith("用户 ")
-                && (text.endsWith(" 上的 " + MODULE + " 请求将 " + scopePackage + " 添加至其作用域。")
-                        || text.endsWith(" 上的 " + MODULE + " 请求将 [" + scopePackage + "] 添加至其作用域。"));
+        boolean chinese = text.startsWith(getContext().getString(R.string.scope_user_zh))
+                && (text.endsWith(getContext().getString(R.string.scope_suffix_zh, MODULE, scopePackage))
+                        || text.endsWith(
+                                getContext().getString(R.string.scope_suffix_zh, MODULE, "[" + scopePackage + "]")));
         boolean english = text.startsWith(MODULE + " on user ")
                 && (text.endsWith(" requests to add " + scopePackage + " to its scope.")
                         || text.endsWith(" requests to add [" + scopePackage + "] to its scope."));
@@ -330,7 +332,7 @@ public final class ControlInstrumentation extends Instrumentation {
                 }
             }
             if (row != null && scopeContent(row) != null) {
-                var action = find(row, approve ? "允许" : "拒绝");
+                var action = find(row, getContext().getString(approve ? R.string.allow_zh : R.string.deny_zh));
                 if (action == null) action = find(row, approve ? "Approve" : "Deny");
                 if (action == null) action = find(row, approve ? "Allow" : "Reject");
                 if (action != null && action.isVisibleToUser()) {
@@ -343,7 +345,7 @@ public final class ControlInstrumentation extends Instrumentation {
                 }
                 for (var expand : row.findAccessibilityNodeInfosByViewId("android:id/expand_button")) {
                     String description = String.valueOf(expand.getContentDescription());
-                    if (description.contains("展开")
+                    if (description.contains(getContext().getString(R.string.expand_zh))
                             || description.toLowerCase(java.util.Locale.ROOT).contains("expand"))
                         expand.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);
                 }
@@ -353,7 +355,7 @@ public final class ControlInstrumentation extends Instrumentation {
             // an authorization action still requires the exact issuer, requested package and smallest child row above.
             for (var expand : root.findAccessibilityNodeInfosByViewId("android:id/expand_button")) {
                 String description = String.valueOf(expand.getContentDescription());
-                boolean closed = description.contains("展开")
+                boolean closed = description.contains(getContext().getString(R.string.expand_zh))
                         || description.toLowerCase(java.util.Locale.ROOT).contains("expand");
                 if (!closed) continue;
                 var group = expand.getParent();
@@ -362,8 +364,8 @@ public final class ControlInstrumentation extends Instrumentation {
                     if (id != null && id.endsWith(":id/notification_stack_scroller")) break;
                     boolean frameworkGroup = find(group, "LSPosed") != null
                             || find(group, "Vector") != null // Actual upstream notification label.
-                            || find(group, "Android 系统") != null
-                            || find(group, "Android系统") != null
+                            || find(group, getContext().getString(R.string.system_zh)) != null
+                            || find(group, getContext().getString(R.string.system_compact_zh)) != null
                             || find(group, "Android System") != null;
                     if (frameworkGroup) {
                         expand.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);

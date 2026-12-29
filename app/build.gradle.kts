@@ -1,9 +1,13 @@
 import java.security.MessageDigest
 
-plugins { alias(libs.plugins.android.application) }
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.compose.compiler)
+    alias(libs.plugins.kotlin.serialization)
+}
 android {
     namespace = "io.github.xiaotong6666.meowscope"
-    compileSdk = 37
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
         minSdk = 27
         applicationId = "io.github.xiaotong6666.meowscope"
@@ -12,7 +16,7 @@ android {
         versionName = "0.0.1"
         testInstrumentationRunner = "io.github.xiaotong6666.meowscope.control.ControlInstrumentation"
     }
-    buildFeatures { buildConfig = true; aidl = true }
+    buildFeatures { buildConfig = true; aidl = true; compose = true }
     packaging { jniLibs {
         useLegacyPackaging = true
         keepDebugSymbols += setOf("**/libmeowscope_cc_*.so", "**/libmeowscope_clang.so",
@@ -23,8 +27,8 @@ android {
         assets.srcDir(rootProject.layout.buildDirectory.dir("native-compiler/assets").get().asFile)
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 }
 tasks.named("preBuild") { dependsOn(rootProject.tasks.named("nativeCompilerAssets")) }
@@ -37,6 +41,18 @@ dependencies {
     implementation(project(":script-bundle"))
     implementation(project(":script-compiler"))
     implementation(libs.kotlin.stdlib)
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.foundation)
+    implementation(libs.activity.compose)
+    implementation(libs.navigationevent.compose)
+    implementation(libs.serialization.core)
+    implementation(libs.miuix.ui)
+    implementation(libs.miuix.glass)
+    implementation(libs.miuix.blur)
+    implementation(libs.miuix.nav)
+    implementation(libs.miuix.preference)
+    implementation(libs.miuix.symbols)
     implementation(libs.mcp.server)
     implementation(libs.ktor.server.cio)
     compileOnly(project(":lsp-api"))

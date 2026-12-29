@@ -1,5 +1,7 @@
 package io.github.xiaotong6666.meowscope.compiler;
 
+import static io.github.xiaotong6666.meowscope.bundle.BuildMessages.message;
+
 import io.github.xiaotong6666.meowscope.bundle.BundleSigner;
 import io.github.xiaotong6666.meowscope.bundle.NativeLibraryFile;
 import java.io.*;
@@ -49,7 +51,7 @@ public final class NativeCompiler {
         String triple = switch (abi) {
             case "arm64-v8a" -> "aarch64-linux-android";
             case "x86_64" -> "x86_64-linux-android";
-            default -> throw new IOException("原生编译仅支持 arm64-v8a / x86_64");
+            default -> throw new IOException(message("native_abi"));
         };
         File root = workspace.getCanonicalFile();
         Files.createDirectories(root.toPath());
@@ -126,13 +128,12 @@ public final class NativeCompiler {
                 platform + "/crtend_so.o"));
         if (!run(link, executables, parentPid, root, "LINK", input, problems))
             return new ScriptCompiler.Result(null, problems, false);
-        if (output.length() > ScriptCompiler.MAX_OUTPUT_BYTES) throw new IOException("原生库超过 8 MiB");
+        if (output.length() > ScriptCompiler.MAX_OUTPUT_BYTES) throw new IOException(message("native_limit"));
         byte[] bytes = Files.readAllBytes(output.toPath());
         NativeLibraryFile library = NativeLibraryFile.read(libraryName, true, bytes);
-        if (!abi.equals(library.abi)) throw new IOException("编译产物 ABI 不匹配");
+        if (!abi.equals(library.abi)) throw new IOException(message("abi_mismatch"));
         if (!exportsNativeEntry(bytes)) {
-            problems.add(new ScriptCompiler.Problem(
-                    "NATIVE", "ERROR", -1, -1, "须导出 native_init；C++ 入口需要 extern \"C\" 和 visibility(\"default\")"));
+            problems.add(new ScriptCompiler.Problem("NATIVE", "ERROR", -1, -1, message("native_export")));
             return new ScriptCompiler.Result(null, problems, false);
         }
         int separator = entry.lastIndexOf('.');
@@ -153,7 +154,7 @@ public final class NativeCompiler {
 
     private static String executable(File directory, String name) throws IOException {
         File file = new File(directory, "libmeowscope_" + name + ".so");
-        if (!file.isFile() || !file.canExecute()) throw new IOException("原生编译工具不可用：" + name);
+        if (!file.isFile() || !file.canExecute()) throw new IOException(message("native_tool", name));
         return file.getAbsolutePath();
     }
 
@@ -182,7 +183,7 @@ public final class NativeCompiler {
             while ((count = stream.read(buffer)) != -1) {
                 if (count > 256 * 1024 - output.size()) {
                     process.destroyForcibly();
-                    throw new IOException("原生编译诊断超过上限");
+                    throw new IOException(message("native_diagnostics_limit"));
                 }
                 output.write(buffer, 0, count);
             }
@@ -202,7 +203,7 @@ public final class NativeCompiler {
                 else problems.add(new ScriptCompiler.Problem(stage, result == 0 ? "INFO" : "ERROR", -1, -1, line));
             }
             if (result != 0 && output.size() == 0)
-                problems.add(new ScriptCompiler.Problem(stage, "ERROR", -1, -1, "编译工具退出：" + result));
+                problems.add(new ScriptCompiler.Problem(stage, "ERROR", -1, -1, message("native_exit", result)));
             return result == 0;
         } finally {
             if (process.isAlive()) process.destroyForcibly();
@@ -215,14 +216,15 @@ public final class NativeCompiler {
         ByteBuffer data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
         long offset = data.getLong(40);
         int size = Short.toUnsignedInt(data.getShort(58)), count = Short.toUnsignedInt(data.getShort(60));
-        if (size < 64 || offset < 0 || offset > bytes.length - (long) size * count) throw new IOException("无效的 ELF 段表");
+        if (size < 64 || offset < 0 || offset > bytes.length - (long) size * count)
+            throw new IOException(message("elf_sections"));
         for (int i = 0; i < count; i++) {
             int section = (int) (offset + (long) i * size);
             if (data.getInt(section + 4) != 11) continue;
             long symbols = data.getLong(section + 24), length = data.getLong(section + 32);
             int stringsIndex = data.getInt(section + 40);
             if (stringsIndex < 0 || stringsIndex >= count || data.getLong(section + 56) != 24)
-                throw new IOException("无效的 ELF 符号表");
+                throw new IOException(message("elf_symbols"));
             int stringsSection = (int) (offset + (long) stringsIndex * size);
             long strings = data.getLong(stringsSection + 24), stringsSize = data.getLong(stringsSection + 32);
             if (symbols < 0
@@ -230,7 +232,7 @@ public final class NativeCompiler {
                     || symbols > bytes.length - length
                     || strings < 0
                     || stringsSize < 0
-                    || strings > bytes.length - stringsSize) throw new IOException("无效的 ELF 符号范围");
+                    || strings > bytes.length - stringsSize) throw new IOException(message("elf_bounds"));
             byte[] expected = "native_init\0".getBytes(StandardCharsets.US_ASCII);
             for (long cursor = symbols; cursor + 24 <= symbols + length; cursor += 24) {
                 int symbol = (int) cursor;
@@ -273,13 +275,13 @@ public final class NativeCompiler {
                 if (++count > 20000
                         || entry.isDirectory()
                         || !path.startsWith(directory.toPath())
-                        || path.equals(directory.toPath())) throw new IOException("无效的原生工具链归档");
+                        || path.equals(directory.toPath())) throw new IOException(message("toolchain_archive"));
                 Files.createDirectories(path.getParent());
                 try (OutputStream output = Files.newOutputStream(path, StandardOpenOption.CREATE_NEW)) {
                     byte[] buffer = new byte[8192];
                     int length;
                     while ((length = input.read(buffer)) != -1) {
-                        if ((total += length) > 256 * 1024 * 1024) throw new IOException("原生工具链超过大小上限");
+                        if ((total += length) > 256 * 1024 * 1024) throw new IOException(message("toolchain_limit"));
                         output.write(buffer, 0, length);
                     }
                 }

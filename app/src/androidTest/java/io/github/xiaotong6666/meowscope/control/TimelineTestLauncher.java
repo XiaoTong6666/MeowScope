@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Intent;
 import android.os.ParcelFileDescriptor;
+import io.github.xiaotong6666.meowscope.ui.ComposeUi;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
@@ -18,15 +19,9 @@ final class TimelineTestLauncher {
         } catch (IllegalStateException unavailable) {
             if (!"LSP service API 102 unavailable".equals(unavailable.getMessage())) throw unavailable;
         }
-        var field = ObservationActivity.class.getDeclaredField("more");
-        field.setAccessible(true);
         instrumentation.runOnMainSync(() -> {
-            try {
-                android.widget.Button refresh = (android.widget.Button) field.get(activity);
-                if (refresh.isEnabled()) refresh.performClick();
-            } catch (IllegalAccessException failure) {
-                throw new IllegalStateException(failure);
-            }
+            var refresh = ComposeUi.tag(activity, "timeline-read");
+            if (refresh != null && refresh.isEnabled()) refresh.performClick();
         });
     }
 

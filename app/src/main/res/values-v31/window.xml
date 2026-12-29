@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.MeowScope" parent="Theme.MeowScope.Base">
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:windowSplashScreenBackground">@color/window_surface</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_round</item>
+    </style>
+</resources>

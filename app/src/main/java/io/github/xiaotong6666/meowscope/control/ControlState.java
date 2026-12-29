@@ -9,6 +9,7 @@ import android.content.pm.ApplicationInfo;
 import android.net.Uri;
 import android.os.*;
 import io.github.libxposed.service.*;
+import io.github.xiaotong6666.meowscope.R;
 import io.github.xiaotong6666.meowscope.bundle.ArtifactVerifier;
 import io.github.xiaotong6666.meowscope.bundle.BundleSigner;
 import io.github.xiaotong6666.meowscope.protocol.*;
@@ -400,7 +401,7 @@ public final class ControlState {
     }
 
     public synchronized Bundle startRootTrace(Bundle options) throws Exception {
-        if (Build.VERSION.SDK_INT < 30) return reply("UNSUPPORTED", "Root syscall 采集需要 Android 11 或更新版本。");
+        if (Build.VERSION.SDK_INT < 30) return reply("UNSUPPORTED", context.getString(R.string.trace_version));
         String pkg = options.getString("package");
         if (pkg == null || !framework().getScope().contains(pkg)) throw new SecurityException("Target scope required");
         if (rootTrace != null && !rootTrace.finished())
@@ -429,14 +430,14 @@ public final class ControlState {
         if (rootTrace == null) {
             if ("stop".equals(operation)
                     && RootTraceLease.recover(context, query == null ? null : query.getString("collector"))) {
-                Bundle result = reply("OK", "已回收上次异常退出的 root 采集实例");
+                Bundle result = reply("OK", context.getString(R.string.trace_recovered));
                 result.putString("state", "RECOVERED");
                 return result;
             }
-            return reply("NOT_FOUND", "尚未创建 root 采集会话");
+            return reply("NOT_FOUND", context.getString(R.string.trace_missing));
         }
         if (query != null && query.containsKey("collector") && !rootTrace.id.equals(query.getString("collector")))
-            return reply("TARGET_MISMATCH", "采集会话已更换");
+            return reply("TARGET_MISMATCH", context.getString(R.string.trace_changed));
         if ("stop".equals(operation)) rootTrace.stop();
         else if ("mark".equals(operation)) rootTrace.mark(query.getString("label"));
         else if (!"read".equals(operation)) throw new IllegalArgumentException("Unknown trace operation");
@@ -459,7 +460,7 @@ public final class ControlState {
         synchronized (targets) {
             selected = targets.get(instance);
         }
-        if (selected == null) return reply("PROCESS_GONE", "目标实例已退出或更换，请刷新目标。");
+        if (selected == null) return reply("PROCESS_GONE", context.getString(R.string.process_gone));
         XposedService sdk = framework();
         if (!sdk.getScope().contains(selected.identity.getString("package")))
             throw new SecurityException("Target is not in scope");
@@ -468,9 +469,9 @@ public final class ControlState {
             if (candidate.getPid() == selected.identity.getInt("pid")
                     && candidate.getUid() == selected.identity.getInt("uid")
                     && candidate.getProcessName().equals(selected.identity.getString("process"))) running = candidate;
-        if (running == null) return reply("PROCESS_GONE", "框架中没有该目标实例。");
+        if (running == null) return reply("PROCESS_GONE", context.getString(R.string.process_unknown));
         String request = UUID.randomUUID().toString();
-        Bundle pending = reply("PENDING", "正在请求框架热重载；成功后请刷新目标并接管脚本。");
+        Bundle pending = reply("PENDING", context.getString(R.string.reload_pending));
         pending.putString("request", request);
         pending.putString("package", selected.identity.getString("package"));
         synchronized (reloads) {
@@ -482,7 +483,7 @@ public final class ControlState {
                         break;
                     }
                 }
-                if (reloads.size() >= 32) return reply("BUSY", "已有过多待确认的热重载请求。");
+                if (reloads.size() >= 32) return reply("BUSY", context.getString(R.string.reload_busy));
             }
             reloads.put(request, pending);
         }
@@ -492,7 +493,7 @@ public final class ControlState {
                 boolean refused =
                         result.status() == io.github.libxposed.service.HotReloadResult.Status.FAILED && message == null;
                 if (message == null && result.status() == io.github.libxposed.service.HotReloadResult.Status.FAILED)
-                    message = "旧模块拒绝重载：脚本需同意并完成清理；已使用 native 或 DexKit 的进程需要重启。";
+                    message = context.getString(R.string.reload_refused);
                 Bundle response = reply(
                         result.status().name(),
                         message == null ? "" : message.substring(0, Math.min(1024, message.length())));
@@ -515,7 +516,7 @@ public final class ControlState {
     public Bundle reloadFrameworkResult(String request) {
         synchronized (reloads) {
             Bundle result = reloads.get(request);
-            return result == null ? reply("NOT_FOUND", "没有该热重载请求。") : new Bundle(result);
+            return result == null ? reply("NOT_FOUND", context.getString(R.string.reload_unknown)) : new Bundle(result);
         }
     }
 
@@ -528,7 +529,11 @@ public final class ControlState {
         Bundle result = io.github.xiaotong6666.meowscope.module.LspDebugProcess.request(
                 LspProcessTransport.binder(framework()), "enable", input);
         if (result == null) return reply("UNSUPPORTED", "LSP isolated process extension unavailable");
-        result.putAll(reply("OK", enabled ? "已允许后续隔离子进程注入；请重新启动目标。" : "已关闭后续隔离子进程注入；已有脚本请使用停用操作。"));
+        result.putAll(reply(
+                "OK",
+                enabled
+                        ? context.getString(R.string.isolated_enabled)
+                        : context.getString(R.string.isolated_disabled)));
         return result;
     }
 
@@ -601,10 +606,11 @@ public final class ControlState {
     private Bundle exitEligibility(Target selected) {
         if (selected.identity.getInt("uid") % 100000 < android.os.Process.FIRST_APPLICATION_UID
                 || selected.identity.getInt("uid") == android.os.Process.myUid()
-                || MODULE.equals(selected.identity.getString("package"))) return reply("FORBIDDEN", "只能结束已注入的应用进程。");
+                || MODULE.equals(selected.identity.getString("package")))
+            return reply("FORBIDDEN", context.getString(R.string.exit_forbidden));
         XposedService sdk = framework();
         if (!sdk.getScope().contains(selected.identity.getString("package")))
-            return reply("SCOPE_REVOKED", "目标已不在作用域内。");
+            return reply("SCOPE_REVOKED", context.getString(R.string.scope_revoked));
         // A refused/failed reload still needs restart. Only the captured, authenticated endpoint
         // may end itself; FAILED must not grant registration or admission for new deployments.
         for (HookedTarget running : sdk.getRunningTargets())
@@ -613,13 +619,13 @@ public final class ControlState {
                     && running.getProcessName().equals(selected.identity.getString("process"))
                     && (running.getState() == HookedTarget.State.UP_TO_DATE
                             || running.getState() == HookedTarget.State.FAILED)) return null;
-        return reply("TARGET_UNAVAILABLE", "框架未报告该实例的有效注入连接。");
+        return reply("TARGET_UNAVAILABLE", context.getString(R.string.target_missing));
     }
 
     /** Ends only the selected injected instance. No package force-stop or PID-based fallback. */
     public Bundle terminateTarget(String instance) throws Exception {
         Target selected = target(instance);
-        if (selected == null) return reply("TARGET_UNAVAILABLE", "目标实例已断开，请刷新目标。");
+        if (selected == null) return reply("TARGET_UNAVAILABLE", context.getString(R.string.target_disconnected));
         return terminateTarget(selected);
     }
 
@@ -633,7 +639,8 @@ public final class ControlState {
         String instance = selected.identity.getString("instance");
         ProcessExit request;
         synchronized (targets) {
-            if (targets.get(instance) != selected) return reply("TARGET_UNAVAILABLE", "所选连接已更换；未向新实例发送请求。");
+            if (targets.get(instance) != selected)
+                return reply("TARGET_UNAVAILABLE", context.getString(R.string.connection_replaced));
             ProcessExit previous = processExits.get(instance);
             if (previous != null && SystemClock.elapsedRealtime() <= previous.deadline)
                 return processExitResult(previous);
@@ -651,7 +658,7 @@ public final class ControlState {
                         break;
                     }
                 }
-                if (processExits.size() >= 32) return reply("BUSY", "有过多待确认的进程退出请求。");
+                if (processExits.size() >= 32) return reply("BUSY", context.getString(R.string.exit_busy));
             }
             request = new ProcessExit(selected);
             processExits.put(instance, request);
@@ -661,16 +668,17 @@ public final class ControlState {
         arguments.putLong("deadline", request.deadline);
         try {
             request.dispatch = dispatch(selected, "terminate", arguments, null);
-            if (request.dispatch == null) request.failure = reply("TARGET_UNAVAILABLE", "连接已退役；未向新实例发送请求。");
+            if (request.dispatch == null)
+                request.failure = reply("TARGET_UNAVAILABLE", context.getString(R.string.connection_retired));
             else if (await) {
                 Bundle receipt = mailbox.await(request.dispatch.ticket, 180);
                 if (receipt == null || "TERMINATING".equals(receipt.getString("code")))
                     request.death.await(1500, TimeUnit.MILLISECONDS);
             }
         } catch (ReplyMailbox.BusyException full) {
-            request.failure = reply("BUSY", "待确认目标请求过多，尚未发送退出命令。");
+            request.failure = reply("BUSY", context.getString(R.string.exit_queue_full));
         } catch (RemoteException failure) {
-            request.failure = reply("EXIT_UNCONFIRMED", "退出命令发送失败；尚未确认原进程死亡。");
+            request.failure = reply("EXIT_UNCONFIRMED", context.getString(R.string.exit_send_failed));
         }
         return processExitResult(request);
     }
@@ -679,7 +687,9 @@ public final class ControlState {
         token(instance);
         synchronized (targets) {
             ProcessExit request = processExits.get(instance);
-            return request == null ? reply("NOT_FOUND", "没有该实例的退出记录；控制端重启后需重新检查目标。") : processExitResult(request);
+            return request == null
+                    ? reply("NOT_FOUND", context.getString(R.string.exit_record_missing))
+                    : processExitResult(request);
         }
     }
 
@@ -782,14 +792,14 @@ public final class ControlState {
 
     private Bundle processExitResult(ProcessExit request) {
         Bundle result;
-        if (request.exited()) result = reply("PROCESS_EXITED", "已确认所选进程退出。重新打开目标后加载启动配置；系统也可能自动拉起新进程。");
+        if (request.exited()) result = reply("PROCESS_EXITED", context.getString(R.string.exit_confirmed));
         else if (request.failure != null) result = new Bundle(request.failure);
         else {
             Bundle receipt = request.dispatch == null ? null : request.dispatch.ticket.response();
             if (receipt != null && !"TERMINATING".equals(receipt.getString("code"))) result = new Bundle(receipt);
             else if (SystemClock.elapsedRealtime() > request.deadline)
-                result = reply("EXIT_UNCONFIRMED", "尚未确认原进程死亡；排队请求已超过有效期。请查询退出结果或刷新目标。");
-            else result = reply("EXIT_PENDING", "退出请求已发送，等待原进程死亡；当前尚不能确认完成。");
+                result = reply("EXIT_UNCONFIRMED", context.getString(R.string.exit_expired));
+            else result = reply("EXIT_PENDING", context.getString(R.string.exit_pending));
         }
         result.putString("instance", request.target.identity.getString("instance"));
         result.putString("package", request.target.identity.getString("package"));
@@ -801,12 +811,12 @@ public final class ControlState {
     /** Publish first, then address the captured endpoint. A publish failure must never terminate the process. */
     public Bundle armStartupAndTerminate(String instance, Bundle input) throws Exception {
         Target selected = target(instance);
-        if (selected == null) return reply("TARGET_UNAVAILABLE", "发布并结束进程需要选择在线目标。");
+        if (selected == null) return reply("TARGET_UNAVAILABLE", context.getString(R.string.select_online_target));
         if (input == null
                 || !selected.identity.getString("package").equals(input.getString("package"))
                 || !("*".equals(input.getString("process"))
                         || selected.identity.getString("process").equals(input.getString("process"))))
-            throw new IllegalArgumentException("启动配置必须匹配所选进程。");
+            throw new IllegalArgumentException(context.getString(R.string.startup_process_mismatch));
         Bundle denied = exitEligibility(selected);
         if (denied != null) return denied;
         Bundle armed = armStartup(input);
@@ -816,7 +826,10 @@ public final class ControlState {
             result = terminateTarget(selected);
         } catch (Exception failure) {
             result = reply(
-                    "EXIT_UNCONFIRMED", "配置已发布，但退出结果未确认：" + failure.getClass().getSimpleName());
+                    "EXIT_UNCONFIRMED",
+                    context.getString(
+                            R.string.published_exit_unconfirmed,
+                            failure.getClass().getSimpleName()));
         }
         result.putBoolean("startupArmed", true);
         result.putLong("generation", armed.getLong("generation"));
@@ -1128,7 +1141,7 @@ public final class ControlState {
                 .putString("import.sha256", artifact.getString("sha256"))
                 .putInt("import.size", artifact.getInt("size"))
                 .putString("import.name", name)
-                .commit()) throw new IllegalStateException("无法保存上传产物");
+                .commit()) throw new IllegalStateException(context.getString(R.string.save_upload_failed));
     }
 
     public Bundle importedBundle() {
@@ -1309,7 +1322,7 @@ public final class ControlState {
             publishProfiles(prefs, profiles);
         }
         grantVisibility(candidate.packageName);
-        Bundle result = reply("ARMED", "配置已发布，等待目标下一次启动；当前进程未因此重新执行脚本。");
+        Bundle result = reply("ARMED", context.getString(R.string.startup_await_launch));
         result.putLong("revision", candidate.revision);
         result.putLong("generation", candidate.generation);
         result.putString("sha256", candidate.sha256);
@@ -1359,8 +1372,8 @@ public final class ControlState {
             return reply(
                     pending == 0 ? "DISABLED" : "DISABLED_STOP_PENDING",
                     pending == 0
-                            ? "未来启动已停用，没有待确认的在线停止请求。"
-                            : "未来启动已停用，正在停止 " + pending + " 个目标实例；控制端重启或冻结目标恢复后自动继续，资源是否排空请查询会话状态。");
+                            ? context.getString(R.string.startup_disabled)
+                            : context.getString(R.string.startup_stopping, pending));
         }
     }
 

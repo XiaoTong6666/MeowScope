@@ -3,6 +3,8 @@ plugins {
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.android.library) apply false
     alias(libs.plugins.kotlin.android) apply false
+    alias(libs.plugins.compose.compiler) apply false
+    alias(libs.plugins.kotlin.serialization) apply false
     alias(libs.plugins.spotless)
 }
 
@@ -30,7 +32,10 @@ spotless {
         target("**/src/*/kotlin/**/*.kt", "**/src/*/java/**/*.kt")
         targetExclude("**/build/**", "third_party/**")
         ktlint().editorConfigOverride(
-            mapOf("ktlint_standard_max-line-length" to "disabled")
+            mapOf(
+                "ktlint_standard_max-line-length" to "disabled",
+                "ktlint_function_naming_ignore_when_annotated_with" to "Composable"
+            )
         )
     }
 }
