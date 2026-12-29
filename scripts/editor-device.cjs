@@ -32,6 +32,13 @@ function compilerProcesses(environment, nativeCode = false) {
   recovery(environment, nativeCode ? 'compiler-native-' : 'compiler-');
 }
 
+function installCompiler(run) {
+  const abi = run(['shell', 'getprop', 'ro.product.cpu.abi']).trim();
+  const flavor = {'arm64-v8a': 'arm64', x86_64: 'x64'}[abi];
+  if (!flavor) throw new Error('Unsupported compiler plugin ABI: ' + abi);
+  run(['install', '-r', path.join(root, `native-compiler-plugin/build/outputs/apk/${flavor}/debug/native-compiler-plugin-${flavor}-debug.apk`)]);
+}
+
 if (mode === 'compiler' || mode === 'native-compiler' || mode === 'library') {
   // Compiler acceptance needs neither an enabled LSP module nor an injected target.
   const modulePkg = 'io.github.xiaotong6666.meowscope', transcript = [];
@@ -47,6 +54,13 @@ if (mode === 'compiler' || mode === 'native-compiler' || mode === 'library') {
       run(['install', '-r', path.join(root, apk)]);
     const instrument = (phase, extras = [], timeout = 240000) => run(['shell', 'am', 'instrument', '-w', '-e', 'phase', phase,
       ...extras, `${modulePkg}.test/${modulePkg}.control.ControlInstrumentation`], timeout);
+    if (mode === 'native-compiler' || mode === 'library') {
+      if (mode === 'native-compiler' && !run(['shell', 'pm', 'list', 'packages', `${modulePkg}.compiler`]).includes(`package:${modulePkg}.compiler`)) {
+        const text = instrument('compiler-plugin-missing');
+        if (!text.includes('COMPILER PASS phase=compiler-plugin-missing') || text.includes('FAIL')) throw new Error('Missing compiler plugin acceptance failed');
+      }
+      installCompiler(run);
+    }
     if (mode === 'library') {
       for (const phase of ['editor-library', 'editor-library-reconnect']) {
         const text = instrument(phase);
@@ -65,6 +79,7 @@ if (mode === 'compiler' || mode === 'native-compiler' || mode === 'library') {
   {root, sdk, serial, cli, report, reportDirectory},
   checkedAdb,
   ({run, instrument, modulePkg, target}) => {
+    if (mode === 'native-source') installCompiler(run);
     if (mode === 'native' || mode === 'native-source') {
       const phases = mode === 'native' ? ['editor-native', 'editor-kotlin-native'] : ['editor-c-source', 'editor-cpp-source'];
       for (const phase of phases) {

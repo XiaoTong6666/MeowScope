@@ -36,6 +36,7 @@ public final class CompilerProcessHarness {
         CompilerProcessHarness test = new CompilerProcessHarness(instrumentation);
         if (phase.equals("compiler-processes")) test.processes();
         else if (phase.equals("compiler-native")) test.nativeSources();
+        else if (phase.equals("compiler-plugin-missing")) test.missingPlugin();
         else if (phase.equals("compiler-recovery-seed")) test.recoverySeed(false);
         else if (phase.equals("compiler-native-recovery-seed")) test.recoverySeed(true);
         else if (phase.equals("compiler-recovery-check") || phase.equals("compiler-native-recovery-check"))
@@ -169,6 +170,23 @@ public final class CompilerProcessHarness {
     }
 
     private void nativeSources() throws Exception {
+        NativeCompilerPlugin plugin = NativeCompilerPlugin.installed(context);
+        check(
+                plugin.context.getPackageName().equals(NativeCompilerPlugin.PACKAGE),
+                "Compiler resources belong to controller");
+        check(
+                !plugin.executables.equals(new File(context.getApplicationInfo().nativeLibraryDir)),
+                "Compiler executables still bundled");
+        NativeCompilerPlugin.validateArchive(context, new File(plugin.context.getApplicationInfo().sourceDir));
+        checks++;
+        try {
+            NativeCompilerPlugin.validateArchive(context, new File(context.getApplicationInfo().sourceDir));
+            throw new AssertionError("Controller APK accepted as compiler plugin");
+        } catch (IOException expected) {
+            check(
+                    expected.getMessage().equals(context.getString(R.string.compiler_plugin_invalid)),
+                    "Wrong invalid-plugin diagnostic");
+        }
         for (var language : new ScriptCompiler.Language[] {ScriptCompiler.Language.C, ScriptCompiler.Language.CPP}) {
             var document = library.create(language);
             try {
@@ -211,6 +229,27 @@ public final class CompilerProcessHarness {
                         library.load(document.id).diagnostics.contains("native_init"),
                         "Missing exported entry not diagnosed");
                 compiled(library.save(document.id, document.title, document.entry, source));
+            } finally {
+                compiler.cancel(document.id);
+                idle(document.id);
+                library.delete(document.id);
+            }
+        }
+    }
+
+    private void missingPlugin() throws Exception {
+        for (var language : ScriptCompiler.Language.values()) {
+            var document = library.create(language);
+            try {
+                if (!language.nativeCode()) compiled(document);
+                else {
+                    compiler.compile(document);
+                    idle(document.id);
+                    check(!library.load(document.id).compiled(), "Native compilation succeeded without plugin");
+                    check(
+                            compiler.message(document.id).contains(context.getString(R.string.compiler_plugin_missing)),
+                            "Missing plugin not diagnosed");
+                }
             } finally {
                 compiler.cancel(document.id);
                 idle(document.id);

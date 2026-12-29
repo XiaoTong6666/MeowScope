@@ -27,7 +27,9 @@ Create a Java or Kotlin document from **Home → New script** or **Configuration
 
 Each document has a **Delete** action in the library and **Delete script** in its editor. The confirmation names the document; deletion cancels its compilation and removes local source, build output and native attachments. If deployment records exist, the dialog provides **Manage deployments** and the library retains a **Deployments with deleted sources** entry. That entry remains available after restarting the app to query or stop deployed sessions and disable startup profiles, without consuming a source-document slot or allowing new deployments. Local deletion does not stop a target process or alter its startup configuration.
 
-Open **Configuration → C/C++ native modules** to create a C17 or C++17 document. The app bundles Clang/LLD 21.1.8, NDK 29 headers, JNI headers and `lsp_native_api.h`; no Termux installation or runtime download is needed. Export `native_init` using the supplied template. Compilation builds a shared library for the current device's ARM64 or x86-64 ABI, verifies the export without loading user code, and packages it with an automatically generated loading entry. Each document retains its own library name, so separate modules can coexist in a process. C++ uses a statically linked standard library.
+Open **Configuration → C/C++ native modules** to create a C17 or C++17 document. For compilation, install the ARM64 or x86-64 compiler plugin APK from [Releases](https://github.com/XiaoTong6666/MeowScope/releases) using the Android system installer. MeowScope detects the installed plugin automatically; no in-app import or shared UID is needed. **Compiler plugin** shows its status and offers optional download and local APK installation shortcuts. The optional plugin contains Clang/LLD 21.1.8, NDK 29 headers, JNI headers and `lsp_native_api.h`; no Termux installation is needed. The main APK contains no Clang/LLVM binaries. Java, Kotlin and precompiled native libraries work without the plugin. App and plugin must use the same signing certificate; compatibility is checked by plugin API version, not identical app version numbers.
+
+Export `native_init` using the supplied template. Compilation builds a shared library for the current device's ARM64 or x86-64 ABI, verifies the export without loading user code, and packages it with an automatically generated loading entry. Each document retains its own library name, so separate modules can coexist in a process. C++ uses a statically linked standard library.
 
 Native compilation requires Android 10 or newer and targets API 29. It accepts one source file with the bundled headers and libraries, rather than a CMake project or arbitrary compiler flags. Compilation has a 60-second deadline for Java, 120 seconds for Kotlin and 180 seconds for C/C++; complex inputs can reach this limit on a phone. Canceling a native compilation or losing its owning process also terminates Clang/LLD.
 
@@ -103,10 +105,11 @@ Use `target_launch` with a scoped package name to open its default launcher acti
 
 The root helper accepts only these package operations, checks the selected installation and controller process identity, and expires after eight seconds. An uncertain root operation returns `ACTION_UNCONFIRMED` without dispatching a second fallback. Inspect package state before retrying. Package operations preserve startup profiles: complete the stop, call `target_launch`, and select the new instance for a restart. Scope approval does not inject an already running process. `target_terminate` remains available for self-exit of one exact injected instance. There are currently no dedicated UI-tree or click tools.
 
-For device acceptance, build the Debug app and test APK, install the Python test dependencies in a virtual environment, and run the client against an unlocked device. The runner creates its own documents, exercises the real HTTP endpoint and cleans up its service and artifacts. It uses an ADB forward by default; `--host PHONE_IP` tests a direct IPv4 connection. The default suite does not require LSP scope.
+For device acceptance, build the Debug app and test APK, install the Python test dependencies in a virtual environment, and run the client against an unlocked device. The runner creates its own documents, exercises the real HTTP endpoint and cleans up its service and artifacts. It uses an ADB forward by default; `--host PHONE_IP` tests a direct IPv4 connection. The default suite does not require LSP scope. Build the compiler plugin matching the device before running the suite; the runner installs it with the controller APK.
 
 ```sh
-./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :native-compiler-plugin:assembleX64Debug
+# Use assembleArm64Debug instead for an ARM64 device.
 python3 -m venv build/mcp-test-venv
 build/mcp-test-venv/bin/pip install -r scripts/mcp/requirements.txt
 build/mcp-test-venv/bin/python scripts/mcp/device.py --serial emulator-5554
@@ -125,6 +128,7 @@ On rooted test devices where `run-as` is disabled, `--root-receipts` uses alread
 | `script-runtime/` | Sessions, managed hooks, resource ownership and lifecycle |
 | `script-bundle/` | Bundle verification, metadata and DEX compatibility |
 | `script-compiler/` | Java/Kotlin/C/C++ compilation, D8 conversion and diagnostics |
+| `native-compiler-plugin/` | Optional ABI-specific Clang/LLD and NDK toolchain APKs |
 | `script-protocol/` | Binder messages, startup profiles and bounded reply tracking |
 | `script-lookup/` | Reflection and DexKit adapters |
 | `script-native/` | Standard LSP native module host |
@@ -137,13 +141,18 @@ On rooted test devices where `run-as` is disabled, `--root-receipts` uses alread
 
 ## Build
 
-On a Linux x86-64 host, use JDK 21 to run Gradle, a Java 17 toolchain, Node 22.13 or newer, Python 3.9 or newer, `patch`, `patchelf`, `dpkg-deb`, and an Android SDK containing platforms 35, 36 and 37.2, Build Tools 35.0.0 and 36.0.0, NDK 29.0.14206865 and CMake 3.22.1. Set `ANDROID_HOME` to the SDK directory. The first build prepares the pinned Kotlin and native compiler packages; later builds reuse their checksum-verified downloads. Both native compiler ABIs are bundled, and the first native compilation extracts the bundled headers and libraries into private app storage.
+On a Linux x86-64 host, use JDK 21 to run Gradle, a Java 17 toolchain, Node 22.13 or newer, Python 3.9 or newer, `patch`, `patchelf`, `dpkg-deb`, and an Android SDK containing platforms 35, 36 and 37.2, Build Tools 35.0.0 and 36.0.0, NDK 29.0.14206865 and CMake 3.22.1. Set `ANDROID_HOME` to the SDK directory. The main app build prepares the pinned Kotlin compiler. Native compiler plugins are built separately for each ABI and reuse checksum-verified downloads. Their executables run from Android-installed library directories; the first native compilation extracts plugin headers and libraries into private app storage. Install platforms 37.0 and 37.2 and Build Tools 37.0.0 for all modules and release verification.
 
 ```sh
 git submodule update --init --recursive
 ./gradlew :app:assembleDebug
+# Optional native compiler, choose the device ABI:
+./gradlew :native-compiler-plugin:assembleArm64Debug
+./gradlew :native-compiler-plugin:assembleX64Debug
 ./gradlew lspApiCompatibilityCheck
 ```
+
+Version codes are the full Git commit count and version names are `1.<count>`. Use a full clone. Debug and Release APKs use the Android debug signing configuration. CI restores the project key from the base64 `ANDROID_DEBUG_KEYSTORE` secret; published builds fail if it is missing. Every main-branch push publishes a `v<count>` nightly prerelease with one universal main APK, two optional ABI-specific compiler APKs and `SHA256SUMS`. Pull requests build and check artifacts without publishing or accessing the signing secret.
 
 Java formatting uses Spotless with Palantir Java Format, import ordering, unused import removal and annotation formatting. Run `./gradlew format` to apply Java/Kotlin formatting or `./gradlew spotlessCheck` to check it. Generated files and upstream submodules are excluded.
 
@@ -162,7 +171,7 @@ Device tests install fixture APKs and change their scope temporarily. Use a conf
 `./gradlew compilerDeviceTest -PdeviceSerial=SERIAL` checks compiler isolation,
 cancellation, timeout and controller/compiler death recovery without an enabled
 LSP module. `./gradlew nativeCompilerDeviceTest -PdeviceSerial=SERIAL` additionally
-checks C/C++ diagnostics, packaging and native child process cleanup. Editor UI
+checks C/C++ diagnostics, packaging and native child process cleanup. Native and library device tasks build and install only the selected device ABI plugin (override detection with `-PnativeCompilerAbi=arm64-v8a` or `x86_64`). Editor UI
 tests need an unlocked device.
 
 Source dependencies are pinned submodules. DexKit, EzXHelper, ECJ, Kotlin, R8 and dexlib2 use published packages. The Android Clang/LLD distribution uses pinned Termux binary packages and NDK assets. See [dependency provenance](third_party/UPSTREAM.md) and [optional framework patches](third_party/patches/README.md).

@@ -94,8 +94,13 @@ public final class DocumentImport {
 
         public static PollingDocumentInputStream take(AssetFileDescriptor asset, ImportCancellation cancellation)
                 throws IOException {
+            return take(asset, cancellation, MAX_UPLOAD);
+        }
+
+        public static PollingDocumentInputStream take(
+                AssetFileDescriptor asset, ImportCancellation cancellation, long limit) throws IOException {
             try {
-                return new PollingDocumentInputStream(asset, cancellation);
+                return new PollingDocumentInputStream(asset, cancellation, limit);
             } catch (IOException | RuntimeException | Error failure) {
                 try {
                     asset.close();
@@ -106,13 +111,14 @@ public final class DocumentImport {
             }
         }
 
-        private PollingDocumentInputStream(AssetFileDescriptor asset, ImportCancellation cancellation)
+        private PollingDocumentInputStream(AssetFileDescriptor asset, ImportCancellation cancellation, long limit)
                 throws IOException {
             this.asset = asset;
             this.cancellation = cancellation;
             cancellation.check();
             remaining = asset.getDeclaredLength();
-            if (remaining > MAX_UPLOAD) throw new IOException("Upload exceeds 8 MiB");
+            if (remaining > limit)
+                throw new IOException(limit == MAX_UPLOAD ? "Upload exceeds 8 MiB" : "Document exceeds size limit");
             FileDescriptor reading = asset.getFileDescriptor();
             boolean separate = false;
             try {
