@@ -1,4 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Arbitrary user-selected scope can include apps without launchers; registration verifies their UID/package. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
     <queries><intent><action android:name="android.intent.action.MAIN" /></intent></queries>
@@ -11,6 +15,10 @@
         <activity android:name=".control.ObservationActivity" android:exported="false" />
         <activity android:name=".control.RootTraceActivity" android:exported="false" />
         <activity android:name=".editor.ScriptEditorActivity" android:exported="false" />
+        <activity android:name=".mcp.McpActivity" android:exported="false" />
+        <service android:name=".mcp.McpService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-enabled MCP server for editing script documents and managing on-device compilation" />
+        </service>
         <service android:name=".editor.CompilerService" android:exported="false" android:process=":compiler" />
         <activity android:name=".editor.ScriptLibraryActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>

@@ -67,13 +67,7 @@ public final class EditorViews {
                 .setNegativeButton("取消", null)
                 .setPositiveButton(deployed ? "删除本地文件" : "删除", (confirmation, which) -> {
                     try {
-                        var compiler = CompilationManager.get(activity);
-                        synchronized (compiler) {
-                            // Compiler input lives in a separate workspace; cancel fences its later publication.
-                            if (compiler.owns(document.id) && !compiler.cancel(document.id))
-                                throw new IllegalStateException("编译结果正在保存，请稍后再删除。");
-                            ScriptLibrary.get(activity).delete(document.id);
-                        }
+                        CompilationManager.get(activity).deleteDocument(document.id, document.editRevision());
                         Toast.makeText(activity, "已删除「" + document.title + "」", Toast.LENGTH_SHORT)
                                 .show();
                         deleted.run();
