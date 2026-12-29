@@ -13,6 +13,8 @@ libxposed-lint = "1.0.0"
 lint-tests = "32.5.3"
 ecj = "3.38.0"
 r8 = "9.6.3"
+mcp = "0.17.0"
+ktor = "3.6.1"
 
 [libraries]
 kotlin-stdlib = { module = "org.jetbrains.kotlin:kotlin-stdlib", version.ref = "kotlin" }
@@ -28,6 +30,8 @@ dexkit = { module = "org.luckypray:dexkit", version.ref = "dexkit" }
 dexlib2 = { module = "org.smali:dexlib2", version.ref = "dexlib2" }
 ecj = { module = "org.eclipse.jdt:ecj", version.ref = "ecj" }
 r8 = { module = "com.android.tools:r8", version.ref = "r8" }
+mcp-server = { module = "io.modelcontextprotocol:kotlin-sdk-server", version.ref = "mcp" }
+ktor-server-cio = { module = "io.ktor:ktor-server-cio", version.ref = "ktor" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

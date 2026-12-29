@@ -10,6 +10,32 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** One compiler process at a time. A job retains its slot until that process exits. */
 public final class CompilationManager {
+    public enum State {
+        COMPILING,
+        CANCELING,
+        PUBLISHING,
+        SUCCEEDED,
+        FAILED,
+        CANCELED,
+        TIMED_OUT,
+        SUPERSEDED
+    }
+
+    public record Snapshot(
+            String jobId,
+            String documentId,
+            String revision,
+            ScriptCompiler.Language language,
+            State state,
+            String message,
+            boolean complete) {}
+
+    public static final class JobNotFoundException extends NoSuchElementException {
+        public JobNotFoundException() {
+            super("编译任务不存在或记录已过期");
+        }
+    }
+
     public interface Listener {
         void changed();
     }
@@ -25,8 +51,9 @@ public final class CompilationManager {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Set<Listener> listeners = new HashSet<>();
+    private final Map<String, Snapshot> completed = new LinkedHashMap<>();
     private Job active;
-    private String lastDocument = "", lastMessage = "";
+    private Snapshot last;
 
     private static final class Job {
         final ScriptLibrary.Document document;
@@ -76,7 +103,7 @@ public final class CompilationManager {
                             ? "正在保存编译结果…"
                             : "正在手机上编译 " + active.document.language.label
                                     + (active.document.language.nativeCode() ? " → 原生模块…" : " → DEX…");
-        return document.equals(lastDocument) ? lastMessage : "";
+        return last != null && document.equals(last.documentId()) ? last.message() : "";
     }
 
     public synchronized boolean cancel(String document) {
@@ -86,14 +113,57 @@ public final class CompilationManager {
         return true;
     }
 
-    public synchronized void compile(ScriptLibrary.Document document) {
+    public synchronized Snapshot compile(ScriptLibrary.Document document) {
         if (active != null) throw new IllegalStateException("已有编译任务，请等待或取消后再试");
         active = new Job(document);
         Job job = active;
-        lastDocument = document.id;
-        lastMessage = "";
         worker.execute(() -> execute(job));
         notifyUi();
+        return snapshot(job.workspaceId);
+    }
+
+    /** The job identity, unlike the document identity, cannot cancel a later compilation. */
+    public synchronized Snapshot cancelJob(String jobId) {
+        Objects.requireNonNull(jobId);
+        Snapshot current = snapshot(jobId);
+        if (!current.complete()) cancel(current.documentId());
+        return snapshot(jobId);
+    }
+
+    public synchronized Snapshot snapshot(String jobId) {
+        if (active != null && (jobId == null || active.workspaceId.equals(jobId)))
+            return snapshot(
+                    active,
+                    active.publishing ? State.PUBLISHING : active.canceled() ? State.CANCELING : State.COMPILING,
+                    message(active.document.id),
+                    false);
+        if (jobId == null) return last;
+        Snapshot result = completed.get(jobId);
+        if (result == null) throw new JobNotFoundException();
+        return result;
+    }
+
+    private static Snapshot snapshot(Job job, State state, String message, boolean complete) {
+        return new Snapshot(
+                job.workspaceId,
+                job.document.id,
+                job.document.revision,
+                job.document.language,
+                state,
+                message,
+                complete);
+    }
+
+    public synchronized boolean deleteDocument(String id, String editRevision) throws Exception {
+        var library = ScriptLibrary.get(context);
+        synchronized (library) {
+            library.load(id).requireEditRevision(editRevision);
+            // Compiler input lives in a separate workspace; cancellation fences its later publication.
+            if (owns(id) && !cancel(id)) throw new IllegalStateException("编译结果正在保存，请稍后再删除。");
+            boolean retained = library.hasDeploymentRecord(id);
+            library.delete(id);
+            return retained;
+        }
     }
 
     private void notifyUi() {
@@ -109,6 +179,7 @@ public final class CompilationManager {
     private void execute(Job job) {
         File workspace = new File(context.getCacheDir(), "compiler-jobs/" + job.workspaceId);
         String message = "编译意外终止，未发布新产物。";
+        State state = State.FAILED;
         try {
             ScriptCompiler.Result result = compileInProcess(job, workspace);
             synchronized (this) {
@@ -116,11 +187,13 @@ public final class CompilationManager {
                 job.publishing = true;
             }
             boolean published = ScriptLibrary.get(context).publish(job.document.id, job.document.revision, result);
+            state = !published ? State.SUPERSEDED : result.success() ? State.SUCCEEDED : State.FAILED;
             message = !published
                     ? "源码已变化或原生库已更新，本次结果未替换当前脚本，请重新编译。"
                     : result.success() ? "编译成功，可选择目标部署。" : "编译失败，请查看诊断；目标中已有脚本继续运行。";
         } catch (CancellationException canceled) {
-            message = SystemClock.elapsedRealtime() >= job.deadline ? "编译超时，未发布新产物。" : "编译已取消，未发布新产物。";
+            state = SystemClock.elapsedRealtime() >= job.deadline ? State.TIMED_OUT : State.CANCELED;
+            message = state == State.TIMED_OUT ? "编译超时，未发布新产物。" : "编译已取消，未发布新产物。";
         } catch (Exception | LinkageError failure) {
             message = "编译未完成：" + failure.getClass().getSimpleName() + " " + String.valueOf(failure.getMessage());
             android.util.Log.e("meowscope-compiler", "Compilation failed", failure);
@@ -132,8 +205,10 @@ public final class CompilationManager {
             }
             synchronized (this) {
                 active = null;
-                lastDocument = job.document.id;
-                lastMessage = message;
+                last = snapshot(job, state, message, true);
+                completed.put(job.workspaceId, last);
+                if (completed.size() > 16)
+                    completed.remove(completed.keySet().iterator().next());
             }
             notifyUi();
         }

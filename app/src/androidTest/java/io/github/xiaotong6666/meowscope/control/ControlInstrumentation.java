@@ -662,6 +662,22 @@ public final class ControlInstrumentation extends Instrumentation {
         Bundle result = new Bundle();
         run = UUID.randomUUID().toString();
         try {
+            if ("mcp-package-control".equals(phase)) {
+                finish(
+                        Activity.RESULT_OK,
+                        io.github.xiaotong6666.meowscope.mcp.McpHarness.packageControl(this, helperArguments));
+                return;
+            }
+            if ("mcp-cleanup".equals(phase)) {
+                finish(
+                        Activity.RESULT_OK,
+                        io.github.xiaotong6666.meowscope.mcp.McpHarness.cleanup(this, helperArguments));
+                return;
+            }
+            if ("mcp".equals(phase)) {
+                finish(Activity.RESULT_OK, io.github.xiaotong6666.meowscope.mcp.McpHarness.run(this, helperArguments));
+                return;
+            }
             if ("artifact-upload".equals(phase)) {
                 finish(Activity.RESULT_OK, ArtifactUploadHarness.run(this));
                 return;

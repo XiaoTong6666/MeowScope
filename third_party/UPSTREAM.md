@@ -25,6 +25,8 @@ Initialize source dependencies with `git submodule update --init --recursive`. G
 
 DexKit, EzXHelper core, dexlib2, ECJ, Kotlin and R8 use Maven packages pinned in [the version catalog](../gradle/libs.versions.toml). DexKit owns its packaged native library; EzXHelper is used for explicit-class reflection, not as a second Hook backend. dexlib2 adapts public API type references when a framework changes their runtime names.
 
+The HTTP MCP endpoint uses `io.modelcontextprotocol:kotlin-sdk-server:0.17.0` and `io.ktor:ktor-server-cio:3.6.1` from Maven Central. Their source trees are not vendored or modified. See [MCP dependency notices](notices/mcp/README.md).
+
 ECJ and D8 compile scripts against Android SDK stubs and the project compiler SDK. Annotation processing is disabled. The controller-owned `javax.lang.model.SourceVersion` compatibility enum supports ECJ's version probe; it is not a full JSR-269 implementation.
 
 The official Kotlin compiler is adapted from published binary/source archives by `scripts/build-kotlin-compiler.py`. Reviewable source patches live in `scripts/kotlin-compiler/`; the host-only atomic adapter and isolated bridge live in `script-compiler/`. The compiler is packaged as a resource and loaded only in the private `:compiler` process. Its internal dependencies are isolated from the controller and script runtime. User scripts share the module's published Kotlin stdlib. Preserve [the compiler's licenses, notices and dependency provenance](notices/kotlin-compiler/README.md).

@@ -714,14 +714,7 @@ public final class ControlActivity extends Activity {
                 }
                 // Reading and every source descriptor have finished before durable selection publication.
                 cancellation.saving();
-                if (!application
-                        .getSharedPreferences("ui-control", 0)
-                        .edit()
-                        .putString("import.file", artifact.getString("file"))
-                        .putString("import.sha256", artifact.getString("sha256"))
-                        .putInt("import.size", artifact.getInt("size"))
-                        .putString("import.name", name)
-                        .commit()) throw new IllegalStateException("无法保存上传产物");
+                ControlState.get(application).selectImportedBundle(artifact, name);
                 selected = artifact;
                 selectedName = name;
                 text = "已选择：" + name + "，" + artifact.getInt("size") + " 字节。请选择目标和脚本 ID，再点部署。";

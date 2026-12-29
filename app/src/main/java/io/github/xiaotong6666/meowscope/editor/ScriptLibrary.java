@@ -89,6 +89,7 @@ public final class ScriptLibrary {
 
     public static final class Document {
         public final String id, title, entry, source, revision, builtRevision, artifact, artifactHash;
+        private final String editRevision;
         public final String diagnostics;
         public final long modified;
         public final ScriptCompiler.Language language;
@@ -139,6 +140,7 @@ public final class ScriptLibrary {
             revision = libraries.isEmpty()
                     ? sourceRevision
                     : BundleSigner.sha256Hex(identity.toString().getBytes(StandardCharsets.UTF_8));
+            editRevision = BundleSigner.sha256Hex((title + "\u0000" + revision).getBytes(StandardCharsets.UTF_8));
             builtRevision = data.optString("builtRevision");
             artifact = data.optString("artifact");
             artifactHash = data.optString("artifactHash");
@@ -152,6 +154,25 @@ public final class ScriptLibrary {
 
         public boolean compiled() {
             return revision.equals(builtRevision) && !artifact.isEmpty();
+        }
+
+        /** Editing also protects the title; compiler publication does not change this identity. */
+        public String editRevision() {
+            return editRevision;
+        }
+
+        public void requireEditRevision(String expected) {
+            if (!editRevision().equals(expected)) throw new RevisionConflictException();
+        }
+
+        public String nativeLoadingCode(String libraryName) throws Exception {
+            NativeLibraryFile.path("arm64-v8a", libraryName);
+            String name = libraryName.substring(3, libraryName.length() - 3);
+            return language.nativeCode()
+                    ? "// #include <dlfcn.h>\nvoid *handle = dlopen(\"" + libraryName + "\", RTLD_NOW | RTLD_LOCAL);"
+                    : language == ScriptCompiler.Language.JAVA
+                            ? "static { System.loadLibrary(\"" + name + "\"); }"
+                            : "companion object { init { System.loadLibrary(\"" + name + "\") } }";
         }
 
         private JSONObject json() throws Exception {
@@ -173,6 +194,12 @@ public final class ScriptLibrary {
             JSONArray files = new JSONArray();
             for (NativeAttachment library : nativeLibraries) files.put(library.json());
             return files;
+        }
+    }
+
+    public static final class RevisionConflictException extends IllegalStateException {
+        public RevisionConflictException() {
+            super("脚本已变化，请重新读取后再操作。");
         }
     }
 
@@ -243,9 +270,19 @@ public final class ScriptLibrary {
     }
 
     public synchronized Document create(ScriptCompiler.Language language) throws Exception {
+        return create(UUID.randomUUID().toString(), language);
+    }
+
+    /** A caller-supplied identity lets a disconnected client retry creation without duplicating documents. */
+    public synchronized Document create(String id, ScriptCompiler.Language language) throws Exception {
         Objects.requireNonNull(language);
+        validateId(id);
+        if (directory(id).exists()) {
+            Document existing = load(id);
+            if (existing.language != language) throw new IllegalArgumentException("脚本身份已用于另一种语言");
+            return existing;
+        }
         if (list().size() >= 32) throw new IOException("脚本库最多保存 32 个脚本");
-        String id = UUID.randomUUID().toString();
         Document doc = new Document(new JSONObject()
                 .put("id", id)
                 .put("title", language.nativeCode() ? "新 " + language.label + " 模块" : "新脚本")
@@ -262,10 +299,16 @@ public final class ScriptLibrary {
     }
 
     public synchronized Document save(String id, String title, String entry, String source) throws Exception {
+        return save(id, title, entry, source, null);
+    }
+
+    public synchronized Document save(String id, String title, String entry, String source, String editRevision)
+            throws Exception {
         if (title == null || title.trim().isEmpty() || title.length() > 80)
             throw new IllegalArgumentException("名称须为 1～80 字符");
         ScriptCompiler.validateInput(entry, source);
         Document old = load(id);
+        if (editRevision != null) old.requireEditRevision(editRevision);
         JSONObject data = old.json()
                 .put("title", title.trim())
                 .put("entry", entry)
@@ -289,9 +332,15 @@ public final class ScriptLibrary {
     }
 
     public synchronized Document addNativeLibrary(String id, String name, byte[] bytes) throws Exception {
+        return addNativeLibrary(id, name, bytes, null);
+    }
+
+    public synchronized Document addNativeLibrary(String id, String name, byte[] bytes, String editRevision)
+            throws Exception {
         if (bytes.length > ScriptCompiler.MAX_OUTPUT_BYTES) throw new IOException("原生库超过 8 MiB");
         NativeLibraryFile parsed = NativeLibraryFile.read(name, false, bytes);
         Document old = load(id);
+        if (editRevision != null) old.requireEditRevision(editRevision);
         if (old.language.nativeCode() && NativeCompiler.libraryName(old.entry).equals(name))
             throw new IOException("此库名保留给当前 C/C++ 编译产物");
         cleanNativeFiles(old);
@@ -322,8 +371,10 @@ public final class ScriptLibrary {
         }
     }
 
-    public synchronized Document removeNativeLibrary(String id, String abi, String name) throws Exception {
+    public synchronized Document removeNativeLibrary(String id, String abi, String name, String editRevision)
+            throws Exception {
         Document old = load(id);
+        if (editRevision != null) old.requireEditRevision(editRevision);
         JSONArray files = new JSONArray();
         for (NativeAttachment library : old.nativeLibraries)
             if (!(library.abi.equals(abi) && library.name.equals(name))) files.put(library.json());
@@ -331,7 +382,13 @@ public final class ScriptLibrary {
     }
 
     public synchronized Document nativeEntry(String id, String name, boolean entry) throws Exception {
+        return nativeEntry(id, name, entry, null);
+    }
+
+    public synchronized Document nativeEntry(String id, String name, boolean entry, String editRevision)
+            throws Exception {
         Document old = load(id);
+        if (editRevision != null) old.requireEditRevision(editRevision);
         JSONArray files = new JSONArray();
         for (NativeAttachment library : old.nativeLibraries)
             files.put(library.name.equals(name) ? library.json().put("entry", entry) : library.json());

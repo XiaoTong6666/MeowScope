@@ -71,6 +71,7 @@ public final class PhaseProbe {
         result.putBoolean("reloadWaiting", reloadWaiting);
         result.putBoolean("nativeSourceLoaded", Boolean.getBoolean("meowscope.fixture.nativeSource"));
         result.putBoolean("nativeSourceBeforeApplication", nativeSourceBeforeApplication);
+        result.putString("nativeSourceLanguage", System.getProperty("meowscope.fixture.nativeLanguage", ""));
         result.putString("value", phase("query"));
         result.putInt("pid", android.os.Process.myPid());
         return result;

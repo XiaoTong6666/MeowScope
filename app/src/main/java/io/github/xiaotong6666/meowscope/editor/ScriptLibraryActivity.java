@@ -7,6 +7,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import io.github.xiaotong6666.meowscope.compiler.ScriptCompiler;
 import io.github.xiaotong6666.meowscope.control.ControlActivity;
+import io.github.xiaotong6666.meowscope.mcp.McpActivity;
 
 public final class ScriptLibraryActivity extends Activity {
     @Override
@@ -49,6 +50,7 @@ public final class ScriptLibraryActivity extends Activity {
                             .setNegativeButton("关闭", null)
                             .show());
         EditorViews.button(page, "连接、作用域与外部 .dexs（含原生库）", () -> startActivity(new Intent(this, ControlActivity.class)));
+        if (!nativePage) EditorViews.button(page, "HTTP MCP", () -> startActivity(new Intent(this, McpActivity.class)));
         try {
             var documents = ScriptLibrary.get(this).list();
             if (documents.stream().noneMatch(doc -> doc.language.nativeCode() == nativePage))

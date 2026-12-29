@@ -5,6 +5,7 @@ import static io.github.xiaotong6666.meowscope.protocol.ControlProtocol.*;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.net.Uri;
 import android.os.*;
 import io.github.libxposed.service.*;
@@ -103,6 +104,7 @@ public final class ControlState {
     }
 
     private final Context context;
+    private final Semaphore packageOperations = new Semaphore(1);
     private RootTraceSession rootTrace;
     private final IBinder lease = new Binder();
     private final Map<String, Target> targets = new LinkedHashMap<>();
@@ -167,8 +169,11 @@ public final class ControlState {
     private void invalidatePendingScopes() {
         synchronized (scopes) {
             for (var entry : scopes.entrySet())
-                if ("PENDING".equals(entry.getValue().getString("code")))
-                    entry.setValue(reply("UNKNOWN", "Framework connection changed; authorization outcome is unknown"));
+                if ("PENDING".equals(entry.getValue().getString("code"))) {
+                    Bundle unknown = reply("UNKNOWN", "Framework connection changed; authorization outcome is unknown");
+                    unknown.putString("package", entry.getValue().getString("package"));
+                    entry.setValue(unknown);
+                }
         }
     }
 
@@ -467,6 +472,7 @@ public final class ControlState {
         String request = UUID.randomUUID().toString();
         Bundle pending = reply("PENDING", "正在请求框架热重载；成功后请刷新目标并接管脚本。");
         pending.putString("request", request);
+        pending.putString("package", selected.identity.getString("package"));
         synchronized (reloads) {
             if (reloads.size() >= 32) {
                 var iterator = reloads.values().iterator();
@@ -491,6 +497,7 @@ public final class ControlState {
                         result.status().name(),
                         message == null ? "" : message.substring(0, Math.min(1024, message.length())));
                 response.putString("request", request);
+                response.putString("package", selected.identity.getString("package"));
                 response.putBoolean("refused", refused);
                 synchronized (reloads) {
                     reloads.put(request, response);
@@ -598,11 +605,14 @@ public final class ControlState {
         XposedService sdk = framework();
         if (!sdk.getScope().contains(selected.identity.getString("package")))
             return reply("SCOPE_REVOKED", "目标已不在作用域内。");
+        // A refused/failed reload still needs restart. Only the captured, authenticated endpoint
+        // may end itself; FAILED must not grant registration or admission for new deployments.
         for (HookedTarget running : sdk.getRunningTargets())
             if (running.getPid() == selected.identity.getInt("pid")
                     && running.getUid() == selected.identity.getInt("uid")
                     && running.getProcessName().equals(selected.identity.getString("process"))
-                    && running.getState() == HookedTarget.State.UP_TO_DATE) return null;
+                    && (running.getState() == HookedTarget.State.UP_TO_DATE
+                            || running.getState() == HookedTarget.State.FAILED)) return null;
         return reply("TARGET_UNAVAILABLE", "框架未报告该实例的有效注入连接。");
     }
 
@@ -614,6 +624,10 @@ public final class ControlState {
     }
 
     private Bundle terminateTarget(Target selected) throws Exception {
+        return terminateTarget(selected, true);
+    }
+
+    private Bundle terminateTarget(Target selected, boolean await) throws Exception {
         Bundle denied = exitEligibility(selected);
         if (denied != null) return denied;
         String instance = selected.identity.getString("instance");
@@ -648,7 +662,7 @@ public final class ControlState {
         try {
             request.dispatch = dispatch(selected, "terminate", arguments, null);
             if (request.dispatch == null) request.failure = reply("TARGET_UNAVAILABLE", "连接已退役；未向新实例发送请求。");
-            else {
+            else if (await) {
                 Bundle receipt = mailbox.await(request.dispatch.ticket, 180);
                 if (receipt == null || "TERMINATING".equals(receipt.getString("code")))
                     request.death.await(1500, TimeUnit.MILLISECONDS);
@@ -669,6 +683,103 @@ public final class ControlState {
         }
     }
 
+    private ApplicationInfo packageApplication(String pkg) throws Exception {
+        if (pkg == null || !pkg.matches("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+"))
+            throw new IllegalArgumentException("Invalid package");
+        if (!framework().getScope().contains(pkg))
+            throw new IllegalArgumentException(
+                    "Target is not in LSP scope; use target_scope_request and await approval");
+        ApplicationInfo application = context.getPackageManager().getApplicationInfo(pkg, 0);
+        if (application.uid == android.os.Process.myUid()
+                || application.uid % 100000 < android.os.Process.FIRST_APPLICATION_UID)
+            throw new IllegalArgumentException("Package lifecycle requires a separate application UID");
+        return application;
+    }
+
+    private Bundle packageIdentity(Bundle result, ApplicationInfo application) {
+        result.putString("package", application.packageName);
+        result.putInt("uid", application.uid);
+        result.putInt("userId", application.uid / 100000);
+        result.putBoolean("stopped", (application.flags & ApplicationInfo.FLAG_STOPPED) != 0);
+        return result;
+    }
+
+    public Bundle packageStatus(String pkg) throws Exception {
+        ApplicationInfo application = packageApplication(pkg);
+        Bundle result = packageIdentity(reply("OK", ""), application);
+        Intent launcher = context.getPackageManager().getLaunchIntentForPackage(pkg);
+        if (launcher != null && launcher.getComponent() != null)
+            result.putString("component", launcher.getComponent().flattenToString());
+        ArrayList<Bundle> processes = new ArrayList<>();
+        synchronized (targets) {
+            for (Target target : targets.values())
+                if (pkg.equals(target.identity.getString("package"))) processes.add(new Bundle(target.identity));
+        }
+        result.putParcelableArrayList("processes", processes);
+        return result;
+    }
+
+    public Bundle launchPackage(String pkg) throws Exception {
+        if (!packageOperations.tryAcquire()) return reply("BUSY", "A package operation is already running");
+        try {
+            ApplicationInfo application = packageApplication(pkg);
+            Intent launcher = context.getPackageManager().getLaunchIntentForPackage(pkg);
+            if (launcher == null || launcher.getComponent() == null)
+                return packageIdentity(reply("NO_LAUNCHER", "Package has no enabled launcher activity"), application);
+            Bundle result = PackageControl.execute(context, "launch", application, launcher.getComponent());
+            if ("ROOT_UNAVAILABLE".equals(result.getString("code"))) {
+                if (packageApplication(pkg).uid != application.uid)
+                    throw new IllegalStateException("Target installation changed");
+                context.startActivity(launcher);
+                result = reply("LAUNCH_REQUESTED", "Android launch requested; background-start restrictions may apply");
+                result.putString("backend", "ANDROID");
+            }
+            result.putString("component", launcher.getComponent().flattenToString());
+            return packageIdentity(result, context.getPackageManager().getApplicationInfo(pkg, 0));
+        } finally {
+            packageOperations.release();
+        }
+    }
+
+    public Bundle stopPackage(String pkg) throws Exception {
+        if (!packageOperations.tryAcquire()) return reply("BUSY", "A package operation is already running");
+        try {
+            ApplicationInfo application = packageApplication(pkg);
+            Bundle result = PackageControl.execute(context, "stop", application, null);
+            if (!"ROOT_UNAVAILABLE".equals(result.getString("code")))
+                return packageIdentity(result, context.getPackageManager().getApplicationInfo(pkg, 0));
+            List<Target> selected = new ArrayList<>();
+            synchronized (targets) {
+                for (Target target : targets.values())
+                    if (pkg.equals(target.identity.getString("package"))) selected.add(target);
+            }
+            ArrayList<Bundle> exits = new ArrayList<>();
+            for (Target target : selected) exits.add(terminateTarget(target, false));
+            long deadline = SystemClock.elapsedRealtime() + 1500;
+            boolean complete;
+            do {
+                complete = !exits.isEmpty();
+                for (int i = 0; i < exits.size(); i++) {
+                    Bundle previous = exits.get(i);
+                    String instance = previous.getString("instance");
+                    Bundle current = instance == null ? previous : processExitResult(instance);
+                    exits.set(i, current);
+                    complete &= "PROCESS_EXITED".equals(current.getString("code"));
+                }
+                if (complete || exits.isEmpty()) break;
+                Thread.sleep(25);
+            } while (SystemClock.elapsedRealtime() < deadline);
+            result = reply(
+                    selected.isEmpty() ? "NO_REGISTERED_TARGET" : complete ? "PROCESS_EXITED" : "EXIT_UNCONFIRMED",
+                    "Root unavailable; only captured injected processes can exit. This does not force-stop the package");
+            result.putString("backend", "LSP");
+            result.putParcelableArrayList("processes", exits);
+            return packageIdentity(result, context.getPackageManager().getApplicationInfo(pkg, 0));
+        } finally {
+            packageOperations.release();
+        }
+    }
+
     private Bundle processExitResult(ProcessExit request) {
         Bundle result;
         if (request.exited()) result = reply("PROCESS_EXITED", "已确认所选进程退出。重新打开目标后加载启动配置；系统也可能自动拉起新进程。");
@@ -681,6 +792,8 @@ public final class ControlState {
             else result = reply("EXIT_PENDING", "退出请求已发送，等待原进程死亡；当前尚不能确认完成。");
         }
         result.putString("instance", request.target.identity.getString("instance"));
+        result.putString("package", request.target.identity.getString("package"));
+        result.putString("process", request.target.identity.getString("process"));
         result.putInt("pid", request.target.identity.getInt("pid"));
         return result;
     }
@@ -1006,6 +1119,28 @@ public final class ControlState {
             bytes.write(buffer, 0, count);
         }
         return bytes.toByteArray();
+    }
+
+    public void selectImportedBundle(Bundle artifact, String name) {
+        if (!context.getSharedPreferences("ui-control", 0)
+                .edit()
+                .putString("import.file", artifact.getString("file"))
+                .putString("import.sha256", artifact.getString("sha256"))
+                .putInt("import.size", artifact.getInt("size"))
+                .putString("import.name", name)
+                .commit()) throw new IllegalStateException("无法保存上传产物");
+    }
+
+    public Bundle importedBundle() {
+        Map<String, ?> stored = context.getSharedPreferences("ui-control", 0).getAll();
+        if (!stored.containsKey("import.file")) return null;
+        Bundle artifact = new Bundle();
+        artifact.putString("file", (String) stored.get("import.file"));
+        artifact.putString("sha256", (String) stored.get("import.sha256"));
+        artifact.putInt("size", (Integer) stored.get("import.size"));
+        artifact.putInt("sdk", 1);
+        artifact.putString("name", (String) stored.get("import.name"));
+        return artifact;
     }
 
     /** Upload only from an app-owned stream. No world-readable paths or writable descriptors reach targets. */
@@ -1346,8 +1481,12 @@ public final class ControlState {
 
     private void finishScope(String request, XposedService expected, Bundle result) {
         synchronized (scopes) {
-            if (scopes.containsKey(request))
-                scopes.put(request, service == expected ? result : reply("UNKNOWN", "Framework disconnected"));
+            Bundle previous = scopes.get(request);
+            if (previous != null) {
+                Bundle response = service == expected ? result : reply("UNKNOWN", "Framework disconnected");
+                response.putString("package", previous.getString("package"));
+                scopes.put(request, response);
+            }
         }
     }
 
@@ -1370,7 +1509,9 @@ public final class ControlState {
                     if (discard == null) return reply("BUSY", "Too many pending scope requests");
                     scopes.remove(discard);
                 }
-                scopes.put(request, reply("PENDING", "Awaiting LSP authorization"));
+                Bundle pending = reply("PENDING", "Awaiting LSP authorization");
+                pending.putString("package", pkg);
+                scopes.put(request, pending);
             }
         }
         try {
@@ -1411,6 +1552,7 @@ public final class ControlState {
         }
         Bundle result = reply("PENDING", "");
         result.putString("requestId", request);
+        result.putString("package", pkg);
         return result;
     }
 

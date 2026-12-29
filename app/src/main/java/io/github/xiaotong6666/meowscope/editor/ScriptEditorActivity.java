@@ -21,6 +21,7 @@ import org.json.*;
 public final class ScriptEditorActivity extends Activity implements CompilationManager.Listener {
     private String documentId;
     private ScriptLibrary.Document saved;
+    private String editRevision;
     private EditText title, entry, source;
     private TextView status;
     private LinearLayout diagnostics;
@@ -46,6 +47,7 @@ public final class ScriptEditorActivity extends Activity implements CompilationM
         try {
             documentId = getIntent().getStringExtra("documentId");
             saved = ScriptLibrary.get(this).load(documentId);
+            editRevision = state == null ? saved.editRevision() : state.getString("editRevision", saved.editRevision());
             setTitle(saved.language.label + (saved.language.nativeCode() ? " 原生模块" : " 脚本"));
             manager = CompilationManager.get(this);
             title = input(page, "脚本名称", "title", 80);
@@ -72,6 +74,15 @@ public final class ScriptEditorActivity extends Activity implements CompilationM
             source.setText(state == null ? saved.source : state.getString("source", saved.source));
             status = EditorViews.text(page, "");
             EditorViews.button(page, "保存源码", () -> save());
+            EditorViews.button(page, "重新读取已保存源码", () -> {
+                if (dirty())
+                    new AlertDialog.Builder(this)
+                            .setMessage("放弃当前未保存的修改，读取脚本库中的最新源码？")
+                            .setNegativeButton("取消", null)
+                            .setPositiveButton("重新读取", (dialog, which) -> reload())
+                            .show();
+                else reload();
+            });
             compile = EditorViews.button(page, "保存并编译", () -> {
                 if (save())
                     try {
@@ -183,12 +194,27 @@ public final class ScriptEditorActivity extends Activity implements CompilationM
                             documentId,
                             title.getText().toString(),
                             entry.getText().toString().trim(),
-                            source.getText().toString());
+                            source.getText().toString(),
+                            editRevision);
+            editRevision = saved.editRevision();
             refresh();
             return true;
         } catch (Exception failure) {
             status.setText("保存失败：" + failure.getMessage());
             return false;
+        }
+    }
+
+    private void reload() {
+        try {
+            saved = ScriptLibrary.get(this).load(documentId);
+            editRevision = saved.editRevision();
+            title.setText(saved.title);
+            entry.setText(saved.entry);
+            source.setText(saved.source);
+            refresh();
+        } catch (Exception failure) {
+            status.setText("读取失败：" + failure.getMessage());
         }
     }
 
@@ -241,7 +267,8 @@ public final class ScriptEditorActivity extends Activity implements CompilationM
                 nativeLibraries.addView(entry);
                 entry.setOnCheckedChangeListener((button, checked) -> {
                     try {
-                        saved = ScriptLibrary.get(this).nativeEntry(documentId, library.name, checked);
+                        saved = ScriptLibrary.get(this).nativeEntry(documentId, library.name, checked, editRevision);
+                        editRevision = saved.editRevision();
                         nativeStatus.setText("入口配置已保存，请重新编译。");
                     } catch (Exception failure) {
                         renderedLibraries = null;
@@ -250,13 +277,13 @@ public final class ScriptEditorActivity extends Activity implements CompilationM
                     refresh();
                 });
                 EditorViews.button(nativeLibraries, "复制加载代码 · " + library.name, () -> {
-                    String name = library.name.substring(3, library.name.length() - 3);
-                    String code = saved.language.nativeCode()
-                            ? "// #include <dlfcn.h>\nvoid *handle = dlopen(\"" + library.name
-                                    + "\", RTLD_NOW | RTLD_LOCAL);"
-                            : saved.language == ScriptCompiler.Language.JAVA
-                                    ? "static { System.loadLibrary(\"" + name + "\"); }"
-                                    : "companion object { init { System.loadLibrary(\"" + name + "\") } }";
+                    String code;
+                    try {
+                        code = saved.nativeLoadingCode(library.name);
+                    } catch (Exception invalid) {
+                        nativeStatus.setText("加载代码生成失败：" + invalid.getMessage());
+                        return;
+                    }
                     getSystemService(android.content.ClipboardManager.class)
                             .setPrimaryClip(ClipData.newPlainText("Native load", code));
                     nativeStatus.setText(
@@ -264,7 +291,9 @@ public final class ScriptEditorActivity extends Activity implements CompilationM
                 });
                 EditorViews.button(nativeLibraries, "移除 " + library.name + " (" + library.abi + ")", () -> {
                     try {
-                        saved = ScriptLibrary.get(this).removeNativeLibrary(documentId, library.abi, library.name);
+                        saved = ScriptLibrary.get(this)
+                                .removeNativeLibrary(documentId, library.abi, library.name, editRevision);
+                        editRevision = saved.editRevision();
                         nativeStatus.setText("原生库已移除，请重新编译。");
                     } catch (Exception failure) {
                         nativeStatus.setText("移除未完成：" + failure.getMessage());
@@ -287,7 +316,7 @@ public final class ScriptEditorActivity extends Activity implements CompilationM
             nativeStatus.setText("请选择系统文档提供的 .so 文件。");
             return;
         }
-        NativeImport job = new NativeImport(getApplicationContext(), documentId, uri, this);
+        NativeImport job = new NativeImport(getApplicationContext(), documentId, editRevision, uri, this);
         importing = job;
         nativeStatus.setText("正在读取并校验原生库…");
         refresh();
@@ -303,14 +332,15 @@ public final class ScriptEditorActivity extends Activity implements CompilationM
     /** Import work may outlive a screen; it retains only the application and a weak UI reference. */
     private static final class NativeImport implements Runnable {
         private final Context application;
-        private final String id;
+        private final String id, editRevision;
         private final Uri uri;
         private final WeakReference<ScriptEditorActivity> owner;
         final ImportCancellation cancellation = new ImportCancellation();
 
-        NativeImport(Context application, String id, Uri uri, ScriptEditorActivity activity) {
+        NativeImport(Context application, String id, String editRevision, Uri uri, ScriptEditorActivity activity) {
             this.application = application;
             this.id = id;
+            this.editRevision = editRevision;
             this.uri = uri;
             owner = new WeakReference<>(activity);
         }
@@ -340,7 +370,7 @@ public final class ScriptEditorActivity extends Activity implements CompilationM
                     bytes = ScriptLibrary.readBounded(input, ScriptCompiler.MAX_OUTPUT_BYTES);
                 }
                 cancellation.saving();
-                ScriptLibrary.get(application).addNativeLibrary(id, name, bytes);
+                ScriptLibrary.get(application).addNativeLibrary(id, name, bytes, editRevision);
                 message = "已添加 " + name + "，请确认入口库并重新编译。";
             } catch (Exception failure) {
                 message = cancellation.canceled() ? "原生库导入已取消。" : "原生库导入失败：" + failure.getMessage();
@@ -383,7 +413,19 @@ public final class ScriptEditorActivity extends Activity implements CompilationM
     public void changed() {
         if (!ready) return;
         try {
-            saved = ScriptLibrary.get(this).load(documentId);
+            var current = ScriptLibrary.get(this).load(documentId);
+            boolean sameSource = saved.title.equals(current.title)
+                    && saved.entry.equals(current.entry)
+                    && saved.source.equals(current.source);
+            boolean reload = !dirty() && editRevision.equals(saved.editRevision());
+            if (reload || (sameSource && editRevision.equals(saved.editRevision())))
+                editRevision = current.editRevision();
+            saved = current;
+            if (reload) {
+                title.setText(saved.title);
+                entry.setText(saved.entry);
+                source.setText(saved.source);
+            }
             refresh();
         } catch (Exception failure) {
             status.setText("读取编译状态失败：" + failure.getMessage());
@@ -411,6 +453,7 @@ public final class ScriptEditorActivity extends Activity implements CompilationM
             state.putString("title", title.getText().toString());
             state.putString("entry", entry.getText().toString());
             state.putString("source", source.getText().toString());
+            state.putString("editRevision", editRevision);
         }
         super.onSaveInstanceState(state);
     }

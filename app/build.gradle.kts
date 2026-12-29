@@ -37,6 +37,8 @@ dependencies {
     implementation(project(":script-bundle"))
     implementation(project(":script-compiler"))
     implementation(libs.kotlin.stdlib)
+    implementation(libs.mcp.server)
+    implementation(libs.ktor.server.cio)
     compileOnly(project(":lsp-api"))
     lintChecks(libs.libxposed.lint)
 }

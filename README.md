@@ -31,6 +31,87 @@ Native compilation requires Android 10 or newer and targets API 29. It accepts o
 
 C/C++ documents and documents with native attachments default to deployment on the next target start. To replace an already loaded native module, publish the startup configuration and end the selected process, then reopen the target. Prebuilt `.dexs` modules remain available through the connection/import page.
 
+## HTTP MCP
+
+Open **HTTP MCP** from the script library, enable the service and copy its connection configuration into an MCP client. The service listens on `0.0.0.0:8765` by default. Clients on the same phone use `http://127.0.0.1:8765/mcp`; clients on another device replace `127.0.0.1` with the phone's reachable IPv4 address. Every request requires the supplied `Authorization: Bearer` header. It runs as a foreground service; stopping it revokes the token, and starting it again generates a new one. A computer, Python and ADB are not required for normal use. The device's network policy must allow MeowScope to receive connections.
+
+Host validation permits localhost and the phone's IPv4 addresses when the service starts. Restart the service after its network addresses change and update the client's token. For Codex, use the copied token in its MCP configuration:
+
+```toml
+[mcp_servers.meowscope]
+url = "http://PHONE_IP:8765/mcp"
+http_headers = { Authorization = "Bearer TOKEN_FROM_APP" }
+```
+
+The endpoint uses the official Kotlin MCP SDK 0.17.0 and Ktor CIO 3.6.1. It implements stateless Streamable HTTP with JSON responses; GET and DELETE return 405. `tools/list` and `meowscope_status` describe the operations actually registered in the running build.
+
+| App operation | MCP tools |
+| --- | --- |
+| Service information | `meowscope_status` |
+| Script library and editor | `documents_list`, `document_read`, `document_create`, `document_save`, `document_delete` |
+| Compilation and cancellation | `compilation_start`, `compilation_status`, `compilation_cancel` |
+| Native attachments and loading snippets | `native_attachments_list`, `native_attachment_entry`, `native_attachment_remove` |
+| Import `.so` attachments or precompiled `.dexs` | `artifact_upload_begin`, `artifact_upload_chunk`, `artifact_upload_status`, `artifact_upload_finish`, `artifact_upload_cancel`, `imported_bundle` |
+| Export a compiled `.dexs` | `compiled_artifact_read` |
+| Deployments with deleted sources | `deleted_deployments` |
+
+`meowscope://status` and `meowscope://documents` are also available as resources. Source offsets count Unicode code points. Continue a source or diagnostic read with the returned content `revision` and `nextOffset`; a changed revision requires restarting the read. List cursors order by document ID and are not snapshots across edits.
+
+Create documents with a client-generated UUID and a language (`JAVA`, `KOTLIN`, `C` or `CPP`). Retrying creation while that document exists returns it without resetting its contents. Saves, deletion and attachment changes require the latest `editRevision`. This protects both source and title from concurrent UI or client edits. Compiler publication does not invalidate this editing identity. The editor preserves unsaved input on conflicts and offers an explicit reload action.
+
+Start compilation with the document's compilation `revision`; poll the returned `jobId` until `complete` is true. Cancel by that exact job ID. Jobs belong to the controller process and continue across HTTP disconnects and MCP listener restarts; the last 16 completed snapshots remain queryable until the controller process exits. A cancellation cannot stop a newer job on the same document. `PUBLISHING` is too late to cancel, and `SUPERSEDED` means source or attachments changed before publication. Diagnostics are available through `document_read`.
+
+Uploads accept at most 8 MiB, in base64 chunks containing at most 64 KiB of decoded bytes. `format=native` requires a document ID and editing revision; `format=bundle` selects a `.dexs` on the app's import page without deploying it. The listener retains one upload for at most five minutes. Identical chunk retries are accepted; gaps, conflicting bytes and incorrect final length or SHA-256 are rejected. Finishing releases the upload even on validation failure. Once finishing starts it cannot be canceled; query the document or imported selection after an uncertain reply. Stopping MCP discards incomplete uploads and immediately revokes admission; already accepted imports may still finish. Export uses bounded base64 pages tied to the expected artifact SHA-256.
+
+Both Debug and Release builds expose `target_*` tools for installed apps authorized in the module's LSP scope. Targets do not need to be debuggable or signed with the controller's certificate. Process operations use the controller's authenticated inventory and check the exact target instance, UID/owner UID and package process identity.
+
+| Target operation | MCP tools |
+| --- | --- |
+| Framework connection, authorized scope and process inventory | `target_list` |
+| Dynamic scope approval and removal | `target_scope_request`, `target_scope_result`, `target_scope_remove` |
+| Process capabilities and current session | `target_describe`, `target_current` |
+| Deploy local documents or imported bundles | `target_deploy`, `target_bundle_deploy`, `target_result` |
+| Stop and inspect sessions | `target_stop`, `target_session_status` |
+| Logs and managed observation timeline | `target_logs`, `target_events` |
+| Startup profiles | `target_startup_list`, `target_startup_publish`, `target_bundle_startup_publish`, `target_startup_disable` |
+| Injected process self-exit and death confirmation | `target_terminate`, `target_exit_result` |
+| App launch, package stop and Android stopped state | `target_launch`, `target_stop_package`, `target_package_status` |
+| Java framework reload | `target_framework_reload`, `target_framework_reload_result` |
+| Optional isolated-child extension | `target_debug_capabilities`, `target_debug_processes` |
+| Optional root syscall collector | `target_trace_start`, `target_trace_read`, `target_trace_mark`, `target_trace_stop` |
+| Independent secondary-app behavior checks | `fixture_probe` |
+
+For an app outside the scope, call `target_scope_request` with its package name and poll `target_scope_result` with the returned `requestId`. This reuses the app's dynamic scope flow and the framework's user authorization; a pending request does not authorize deployment. After approval, restart the app if needed and select its current `instance` from `target_list`. Scope removal and cleanup queries remain available after revocation. The independent `fixture_probe` oracle remains restricted to the signed, debuggable secondary test app.
+
+These tools reuse the app's existing controller and authenticated Binder IPC. Runtime responses retain the controller's `code`, request, instance, session and generation fields; rejected or unsupported operations also set MCP `isError`. A queued request or unconfirmed exit is not a completed operation. Session tools accept exactly one local document `id` or imported `scriptId`. Deployments require a new request UUID, a generation above the current high-water mark and a deadline within 30 seconds of the controller uptime returned by `target_list`. Query the original request after an uncertain reply instead of issuing a second deployment. Imported deployments also require the expected bundle SHA-256 so another import cannot silently change the selected artifact.
+
+Startup publication accepts `PACKAGE_READY` (before Application creation) or `PACKAGE_LOADED` (earlier factory stage). Supplying `endInstance` publishes first and then requests self-exit through the captured injected endpoint. Native updates use this restart path; stopping a script does not unload native libraries. Scope approval still uses the framework's user approval flow. Isolated-process and root tracing tools retain their framework, kernel and authorization requirements; their presence in the catalog does not imply device support. Read paginated logs/events and save the returned data in the client to export a timeline.
+
+For interactive debugging, prefer the client's connected MCP tools directly. Sending source, compiling, deploying and reading results require no host-side Python script, custom HTTP wrapper or ADB command. The server also supplies this guidance in its MCP initialization instructions. Check `meowscope_status` and `target_list` before choosing operations; compilation alone does not execute a document.
+
+For UI or runtime inspection of an application you develop or are authorized to test, send a bounded Java/Kotlin diagnostic document through `document_create` and `document_save`. Inspect compilation results before deploying it to the selected process. A diagnostic script can read Android Views; Compose screens may require their semantics tree or accessibility node provider because the View tree alone can omit text and controls. Read UI objects on the main thread, keep observations read-only, bound traversal and output, and return results through script logs or managed observations. Read these with `target_logs` or `target_events`, respecting cursors and loss indicators. Stop the exact diagnostic session afterward and confirm cleanup with `target_session_status`.
+
+`target_logs` returns `nextCursor`. `target_events` accepts at most 16 events per page; decode its event strings and continue from the last event's `sequence`. Its `latest` field describes the end of the retained history, so using it as a page cursor can skip unread events. Check `gap`, `dropped` and `errors`, and preserve each value's truncation flag when interpreting observations.
+
+Use `target_launch` with a scoped package name to open its default launcher activity in the controller's Android user. With authorized `su`, the tool returns Android's activity-start result. Without it, the tool requests an ordinary Android launch and returns `LAUNCH_REQUESTED`; background-start restrictions can still prevent the activity from opening. Refresh `target_list` to select the new injected instance. Packages without an enabled launcher return `NO_LAUNCHER`.
+
+`target_stop_package` uses authorized `su` to invoke Android's package force-stop and verify the stopped flag. If `su` is missing or refuses access, it falls back to the existing LSP channel and requests self-exit from the captured registered processes. Check `backend` (`ROOT` or `LSP`), `stopped` and the individual process receipts: the fallback cannot stop uninjected processes or set Android's stopped flag, and Android may restart a process. `target_exit_result` confirms each original instance's death. `target_package_status` reads the stopped flag, launcher and registered processes; an empty inventory alone does not establish force-stop. The controller's own UID and non-application UIDs are excluded from these package operations.
+
+The root helper accepts only these package operations, checks the selected installation and controller process identity, and expires after eight seconds. An uncertain root operation returns `ACTION_UNCONFIRMED` without dispatching a second fallback. Inspect package state before retrying. Package operations preserve startup profiles: complete the stop, call `target_launch`, and select the new instance for a restart. Scope approval does not inject an already running process. `target_terminate` remains available for self-exit of one exact injected instance. There are currently no dedicated UI-tree or click tools.
+
+For device acceptance, build the Debug app and test APK, install the Python test dependencies in a virtual environment, and run the client against an unlocked device. The runner creates its own documents, exercises the real HTTP endpoint and cleans up its service and artifacts. It uses an ADB forward by default; `--host PHONE_IP` tests a direct IPv4 connection. The default suite does not require LSP scope.
+
+```sh
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+python3 -m venv build/mcp-test-venv
+build/mcp-test-venv/bin/pip install -r scripts/mcp/requirements.txt
+build/mcp-test-venv/bin/python scripts/mcp/device.py --serial emulator-5554
+```
+
+Add `--fixtures` on a configured API 102 LSP device to verify Java, Kotlin, C and C++ compilation, actual fixture behavior, managed cleanup, startup loading, imported bundles and process death through MCP. Build `:test-target:assembleDebug :test-secondary:assembleDebug` first. This mode temporarily configures the two fixture scopes, restores the original scope and imported-bundle selection, and removes only its own uploads and deployment records. Root collector and optional process-extension acceptance depend on a separately configured environment.
+
+On rooted test devices where `run-as` is disabled, `--root-receipts` uses already authorized `su` access for the test's private coordination files. The HTTP server itself runs under the app UID and does not require root.
+
 ## Repository layout
 
 | Directory | Responsibility |
