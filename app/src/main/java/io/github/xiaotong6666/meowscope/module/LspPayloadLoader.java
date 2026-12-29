@@ -38,8 +38,7 @@ final class LspPayloadLoader implements ScriptSession.EntryFactory {
         LspNativeHost.initialize(moduleNativeDirectory);
         if (android.os.Build.VERSION.SDK_INT < 29 || LspNativeHost.apiVersion() < 2)
             throw new UnsupportedOperationException("Native payloads require Android 10+ and LSP Native API");
-        String arch = System.getProperty("os.arch", "");
-        String abi = arch.equals("aarch64") ? "arm64-v8a" : arch.equals("x86_64") ? "x86_64" : "";
+        String abi = android.os.Build.SUPPORTED_ABIS.length == 0 ? "" : android.os.Build.SUPPORTED_ABIS[0];
         List<NativeLibraryFile> selected = new ArrayList<>();
         Set<String> required = new HashSet<>(), provided = new HashSet<>();
         for (NativeLibraryFile library : libraries) {

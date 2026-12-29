@@ -147,7 +147,7 @@
     <!-- Native attachments -->
     <string name="prebuilt_files">Prebuilt libraries</string>
     <string name="add_so">Add a .so file</string>
-    <string name="add_so_summary">Supports arm64-v8a and x86_64. Files replace libraries with the same name and ABI. Compilation bundles them with the script. Requires Android 10 and LSP Native API v2.</string>
+    <string name="add_so_summary">Supports arm64-v8a, armeabi-v7a, x86_64 and x86. Files replace libraries with the same name and ABI. Compilation bundles them with the script. Requires Android 10 and LSP Native API v2.</string>
     <string name="cancel_native_import">Cancel library import</string>
     <string name="add_library">Add native library (.so)</string>
     <plurals name="library_details">

@@ -64,7 +64,9 @@ val nativeCompilerFlavor = providers.gradleProperty("nativeCompilerAbi").orElse(
 }.standardOutput.asText.map { it.trim() }).map { abi ->
     when (abi) {
         "arm64-v8a" -> "Arm64"
+        "armeabi-v7a" -> "Arm32"
         "x86_64" -> "X64"
+        "x86" -> "X86"
         else -> error("Unsupported compiler plugin ABI: $abi")
     }
 }
@@ -206,8 +208,9 @@ tasks.register<Exec>("stabilityDeviceTest") {
 
 tasks.register("nativeCompilerAssets") {
     group = "build"
-    description = "Prepares the optional ARM64 and x86-64 native compiler plugins"
-    dependsOn(":native-compiler-plugin:prepareArm64Compiler", ":native-compiler-plugin:prepareX64Compiler")
+    description = "Prepares the optional ARM64, ARM32, x86-64 and x86 native compiler plugins"
+    dependsOn(":native-compiler-plugin:prepareArm64Compiler", ":native-compiler-plugin:prepareArm32Compiler",
+        ":native-compiler-plugin:prepareX64Compiler", ":native-compiler-plugin:prepareX86Compiler")
 }
 
 val kotlinCompilerLibraries by configurations.creating

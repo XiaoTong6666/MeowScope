@@ -4,11 +4,17 @@ set -euo pipefail
 version_code=$(git rev-list --count HEAD)
 commit=$(git rev-parse HEAD)
 tag="v${version_code}"
-assets=("MeowScope_v${version_code}.apk" "MeowScope_Clang_arm64-v8a_v${version_code}.apk" "MeowScope_Clang_x86_64_v${version_code}.apk")
+assets=(
+  "MeowScope_v${version_code}.apk"
+  "MeowScope_Clang_arm64-v8a_v${version_code}.apk"
+  "MeowScope_Clang_armeabi-v7a_v${version_code}.apk"
+  "MeowScope_Clang_x86_64_v${version_code}.apk"
+  "MeowScope_Clang_x86_v${version_code}.apk"
+)
 for asset in "${assets[@]}"; do
   test -s "dist/$asset" || { echo "Missing release APK: $asset" >&2; exit 1; }
 done
-test "$(find dist -name '*.certificate' | wc -l)" -eq 3 || { echo 'Expected three signing certificates' >&2; exit 1; }
+test "$(find dist -name '*.certificate' | wc -l)" -eq "${#assets[@]}" || { echo 'Expected one signing certificate per APK' >&2; exit 1; }
 test "$(cat dist/*.certificate | sort -u | wc -l)" -eq 1 || { echo 'APK signing certificates differ; refusing release' >&2; exit 1; }
 (
   cd dist
@@ -19,7 +25,7 @@ Nightly build from ${commit}. Version: 1.${version_code}.
 
 Install MeowScope_v${version_code}.apk on supported devices. Java and Kotlin compilation are included.
 
-For C/C++ compilation, download the Clang plugin matching your device (arm64-v8a or x86_64), install the APK with the Android system installer, and return to MeowScope. It is detected automatically; no in-app import is needed. The plugin is optional for precompiled native libraries.
+For C/C++ compilation, download the Clang plugin matching your device (arm64-v8a, armeabi-v7a, x86_64 or x86), install the APK with the Android system installer, and return to MeowScope. It is detected automatically; no in-app import is needed. The plugin is optional for precompiled native libraries.
 
 All APKs use the project's Android debug signing key. Checksums are in SHA256SUMS.
 EOF

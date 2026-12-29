@@ -35,10 +35,18 @@ jobs:
             task: ':native-compiler-plugin:assembleArm64Release'
             apk: native-compiler-plugin/build/outputs/apk/arm64/release/native-compiler-plugin-arm64-release.apk
             asset: MeowScope_Clang_arm64-v8a
+          - component: armeabi-v7a
+            task: ':native-compiler-plugin:assembleArm32Release'
+            apk: native-compiler-plugin/build/outputs/apk/arm32/release/native-compiler-plugin-arm32-release.apk
+            asset: MeowScope_Clang_armeabi-v7a
           - component: x86_64
             task: ':native-compiler-plugin:assembleX64Release'
             apk: native-compiler-plugin/build/outputs/apk/x64/release/native-compiler-plugin-x64-release.apk
             asset: MeowScope_Clang_x86_64
+          - component: x86
+            task: ':native-compiler-plugin:assembleX86Release'
+            apk: native-compiler-plugin/build/outputs/apk/x86/release/native-compiler-plugin-x86-release.apk
+            asset: MeowScope_Clang_x86
     steps:
       - uses: actions/checkout@v4
         with:
@@ -131,7 +139,7 @@ jobs:
           pattern: apk-*
           merge-multiple: true
           path: dist
-      - name: Publish all three APKs together
+      - name: Publish main app and all compiler APKs together
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/ci/release.sh

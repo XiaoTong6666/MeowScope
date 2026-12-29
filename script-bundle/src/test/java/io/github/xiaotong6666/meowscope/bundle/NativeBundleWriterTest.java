@@ -17,7 +17,7 @@ public class NativeBundleWriterTest {
         byte[] bytes = new byte[length];
         new Random(7).nextBytes(bytes);
         ByteBuffer header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-        header.putInt(0, 0x464c457f).put(4, (byte) 2).put(5, (byte) 1);
+        header.putInt(0, 0x464c457f).put(4, (byte) (length < 64 ? 1 : 2)).put(5, (byte) 1);
         header.putShort(16, (short) 3).putShort(18, (short) machine);
         return bytes;
     }
@@ -34,6 +34,8 @@ public class NativeBundleWriterTest {
         assertEquals("arm64-v8a", arm.abi);
         assertEquals(0x7f, arm.bytes()[0]);
         assertEquals("x86_64", NativeLibraryFile.read("libprobe.so", true, elf(62, 64)).abi);
+        assertEquals("armeabi-v7a", NativeLibraryFile.read("libprobe.so", true, elf(40, 52)).abi);
+        assertEquals("x86", NativeLibraryFile.read("libprobe.so", true, elf(3, 52)).abi);
         assertThrows(IOException.class, () -> NativeLibraryFile.read("libprobe.so", true, elf(40, 64)));
         assertThrows(IOException.class, () -> NativeLibraryFile.read("../libprobe.so", true, elf(183, 64)));
         assertThrows(IOException.class, () -> NativeLibraryFile.read("libprobe.so", true, input));

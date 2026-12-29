@@ -21,16 +21,26 @@ public final class NativeLibraryFile {
     }
 
     public static String path(String abi, String name) throws IOException {
-        if (!("arm64-v8a".equals(abi) || "x86_64".equals(abi)) || name == null || !name.matches(NAME_PATTERN))
-            throw new IOException("Expected arm64-v8a/x86_64 and libNAME.so");
+        if (!("arm64-v8a".equals(abi) || "armeabi-v7a".equals(abi) || "x86_64".equals(abi) || "x86".equals(abi))
+                || name == null
+                || !name.matches(NAME_PATTERN))
+            throw new IOException("Expected a supported Android ABI and libNAME.so");
         return "lib/" + abi + "/" + name;
     }
 
     public static NativeLibraryFile read(String name, boolean entry, byte[] input) throws Exception {
         byte[] bytes = input.clone();
-        if (bytes.length < 64) throw new IOException("Native library is not an ELF64 shared object");
+        if (bytes.length < 20
+                || ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(0) != 0x464c457f)
+            throw new IOException("Native library is not an ELF shared object");
         int machine = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getShort(18);
-        String abi = machine == 183 ? "arm64-v8a" : machine == 62 ? "x86_64" : "";
+        String abi = switch (machine) {
+            case 183 -> "arm64-v8a";
+            case 40 -> "armeabi-v7a";
+            case 62 -> "x86_64";
+            case 3 -> "x86";
+            default -> "";
+        };
         String path = path(abi, name);
         validateElf(bytes, abi, path);
         return new NativeLibraryFile(abi, name, BundleSigner.sha256Hex(bytes), entry, bytes);
@@ -38,10 +48,19 @@ public final class NativeLibraryFile {
 
     static void validateElf(byte[] bytes, String abi, String path) throws IOException {
         ByteBuffer header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-        int machine = abi.equals("arm64-v8a") ? 183 : 62;
-        if (bytes.length < 64
+        int machine = switch (abi) {
+            case "arm64-v8a" -> 183;
+            case "armeabi-v7a" -> 40;
+            case "x86_64" -> 62;
+            case "x86" -> 3;
+            default -> -1;
+        };
+        int elfClass = abi.equals("arm64-v8a") || abi.equals("x86_64") ? 2 : 1;
+        int minimum = elfClass == 2 ? 64 : 52;
+        if (machine < 0
+                || bytes.length < minimum
                 || header.getInt(0) != 0x464c457f
-                || bytes[4] != 2
+                || bytes[4] != elfClass
                 || bytes[5] != 1
                 || header.getShort(16) != 3
                 || header.getShort(18) != machine) throw new IOException("Native ELF ABI mismatch: " + path);

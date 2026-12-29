@@ -2,6 +2,7 @@ package io.github.xiaotong6666.meowscope.editor;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.util.AtomicFile;
 import io.github.xiaotong6666.meowscope.R;
 import io.github.xiaotong6666.meowscope.bundle.BundleSigner;
@@ -72,7 +73,7 @@ public final class ScriptLibrary {
             NativeLibraryFile.path(abi, name);
             sha256 = data.getString("sha256");
             long length = data.getLong("size");
-            if (!sha256.matches("[0-9a-f]{64}") || length < 64 || length > ScriptCompiler.MAX_OUTPUT_BYTES)
+            if (!sha256.matches("[0-9a-f]{64}") || length < 52 || length > ScriptCompiler.MAX_OUTPUT_BYTES)
                 throw new IOException(context.getString(R.string.invalid_library_record));
             size = (int) length;
             entry = data.getBoolean("entry");
@@ -171,7 +172,7 @@ public final class ScriptLibrary {
         }
 
         public String nativeLoadingCode(String libraryName) throws Exception {
-            NativeLibraryFile.path("arm64-v8a", libraryName);
+            NativeLibraryFile.path(Build.SUPPORTED_ABIS[0], libraryName);
             String name = libraryName.substring(3, libraryName.length() - 3);
             return language.nativeCode()
                     ? "// #include <dlfcn.h>\nvoid *handle = dlopen(\"" + libraryName + "\", RTLD_NOW | RTLD_LOCAL);"

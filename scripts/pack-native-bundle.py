@@ -14,7 +14,7 @@ def pack(source, output, libraries, entries):
     descriptors = []
     for abi, file in libraries:
         file = Path(file)
-        if abi not in ('arm64-v8a','x86_64') or not file.name.startswith('lib') or not file.name.endswith('.so'):
+        if abi not in ('arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86') or not file.name.startswith('lib') or not file.name.endswith('.so'):
             raise ValueError('Expected ABI and libNAME.so')
         name = f'lib/{abi}/{file.name}'
         if name in content:

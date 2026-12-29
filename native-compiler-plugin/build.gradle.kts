@@ -9,7 +9,7 @@ abstract class PrepareCompiler : Exec() {
     @get:OutputDirectory abstract val compilerAssets: DirectoryProperty
 }
 
-val architectures = mapOf("arm64" to "arm64-v8a", "x64" to "x86_64")
+val architectures = mapOf("arm64" to "arm64-v8a", "arm32" to "armeabi-v7a", "x64" to "x86_64", "x86" to "x86")
 val sdk = providers.environmentVariable("ANDROID_HOME").orElse("/opt/android-sdk")
 val preparations = architectures.mapValues { (flavor, abi) ->
     tasks.register<PrepareCompiler>("prepare${flavor.replaceFirstChar { it.uppercaseChar() }}Compiler") {
