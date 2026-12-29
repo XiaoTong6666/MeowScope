@@ -1,5 +1,6 @@
 package io.github.xiaotong6666.meowscope.editor
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -152,6 +153,11 @@ internal class EditorScreen {
                 failure = null
             }
             if (native) Caption(stringResource(R.string.native_source_hint), Modifier.padding(horizontal = 16.dp))
+            if (native) {
+                Action(stringResource(R.string.compiler_plugin), enabled = !busy && !importing) {
+                    activity.startActivity(Intent(activity, NativeCompilerPluginActivity::class.java))
+                }
+            }
             TextField(
                 state = code,
                 inputTransformation = InputTransformation.maxLengthReject(128 * 1024),

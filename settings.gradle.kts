@@ -39,3 +39,4 @@ include(":script-compiler")
 include(":script-native")
 
 include(":lsp-api-checks")
+include(":native-compiler-plugin")

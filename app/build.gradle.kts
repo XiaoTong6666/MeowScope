@@ -12,26 +12,26 @@ android {
         minSdk = 27
         applicationId = "io.github.xiaotong6666.meowscope"
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.0.1"
+        versionCode = rootProject.extra["gitCommitCount"] as Int
+        versionName = "1.${versionCode}"
         testInstrumentationRunner = "io.github.xiaotong6666.meowscope.control.ControlInstrumentation"
     }
     buildFeatures { buildConfig = true; aidl = true; compose = true }
-    packaging { jniLibs {
-        useLegacyPackaging = true
-        keepDebugSymbols += setOf("**/libmeowscope_cc_*.so", "**/libmeowscope_clang.so",
-            "**/libmeowscope_lld.so", "**/libmeowscope_compiler_process.so")
-    } }
-    sourceSets.getByName("main") {
-        jniLibs.srcDir(rootProject.layout.buildDirectory.dir("native-compiler/jniLibs").get().asFile)
-        assets.srcDir(rootProject.layout.buildDirectory.dir("native-compiler/assets").get().asFile)
+    packaging { jniLibs { useLegacyPackaging = true } }
+    signingConfigs.getByName("debug") {
+        providers.environmentVariable("MEOWSCOPE_SIGNING_STORE").orNull?.let {
+            storeFile = file(it)
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
+    buildTypes.getByName("release") { signingConfig = signingConfigs.getByName("debug") }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
 }
-tasks.named("preBuild") { dependsOn(rootProject.tasks.named("nativeCompilerAssets")) }
 dependencies {
     implementation(project(":script-runtime"))
     implementation(project(":script-native"))

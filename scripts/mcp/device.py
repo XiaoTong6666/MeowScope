@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 import uuid
+import zipfile
 
 import httpx2
 from mcp import Client, ClientSession
@@ -96,10 +97,8 @@ class Acceptance:
 
     async def exercise_attachments(self, session):
         document = await self.document(session, self.created[0]["id"])
-        data = (
-            ROOT
-            / "build/native-compiler/jniLibs/x86_64/libmeowscope_compiler_process.so"
-        ).read_bytes()
+        with zipfile.ZipFile(ROOT / "build/lsp-native-fixture/lsp-native.dexs") as bundle:
+            data = bundle.read("lib/x86_64/libmeowscope_lsp_fixture.so")
         digest = hashlib.sha256(data).hexdigest()
 
         async def begin(document):
@@ -1407,7 +1406,10 @@ class Acceptance:
             "Stop the existing MCP service before this acceptance run",
         )
         if not self.args.skip_install:
+            abi = self.command("shell", "getprop", "ro.product.cpu.abi").stdout.strip()
+            flavor = {"arm64-v8a": "arm64", "x86_64": "x64"}[abi]
             for apk in (
+                f"native-compiler-plugin/build/outputs/apk/{flavor}/debug/native-compiler-plugin-{flavor}-debug.apk",
                 "app/build/outputs/apk/debug/app-debug.apk",
                 "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk",
             ):

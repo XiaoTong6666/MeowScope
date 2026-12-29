@@ -8,6 +8,11 @@ plugins {
     alias(libs.plugins.spotless)
 }
 
+val gitCommitCount = providers.exec {
+    commandLine("git", "rev-list", "--count", "HEAD")
+}.standardOutput.asText.map { it.trim().toInt() }.get()
+extra["gitCommitCount"] = gitCommitCount
+
 for (source in listOf("lsp-api/api/src/main/java", "lsp-service/service/src/main/java",
         "dexlab/src/extension.ts", "dexrunner/app/src/main/java",
         "lsp-example/app/src/main/java", "lsp-lint/lint/src/test/java")) {
@@ -54,6 +59,15 @@ tasks.register("lspApiCompatibilityCheck") {
 
 val androidSdk = providers.environmentVariable("ANDROID_HOME").orElse("/opt/android-sdk")
 val deviceSerial = providers.gradleProperty("deviceSerial").orElse("emulator-5554")
+val nativeCompilerFlavor = providers.gradleProperty("nativeCompilerAbi").orElse(providers.exec {
+    commandLine("${androidSdk.get()}/platform-tools/adb", "-s", deviceSerial.get(), "shell", "getprop", "ro.product.cpu.abi")
+}.standardOutput.asText.map { it.trim() }).map { abi ->
+    when (abi) {
+        "arm64-v8a" -> "Arm64"
+        "x86_64" -> "X64"
+        else -> error("Unsupported compiler plugin ABI: $abi")
+    }
+}
 val lspCli = providers.gradleProperty("lspCli").orElse("/data/adb/modules/zygisk_vector/cli")
 val dexlabDirectory = providers.gradleProperty("dexlabDir")
     .orElse(layout.projectDirectory.dir("third_party/dexlab").asFile.absolutePath)
@@ -161,6 +175,7 @@ tasks.register<Exec>("nativeCompilerDeviceTest") {
     group = "verification"
     description = "Verifies on-device C/C++ compilation and child process cancellation, death and recovery"
     dependsOn(":app:assembleDebug", ":app:assembleDebugAndroidTest", "adbTransportTest")
+    dependsOn(nativeCompilerFlavor.map { ":native-compiler-plugin:assemble${it}Debug" })
     deviceCommand("editor-device.cjs", lspCli.get(), "native-compiler")
 }
 
@@ -168,6 +183,7 @@ tasks.register<Exec>("nativeSourceEditorDeviceTest") {
     group = "verification"
     description = "Verifies the C/C++ editor, compilation and native loading in the secondary fixture"
     dependsOn(":app:assembleDebug", ":app:assembleDebugAndroidTest", ":test-secondary:assembleDebug", "adbTransportTest")
+    dependsOn(nativeCompilerFlavor.map { ":native-compiler-plugin:assemble${it}Debug" })
     deviceCommand("editor-device.cjs", lspCli.get(), "native-source")
 }
 
@@ -175,6 +191,7 @@ tasks.register<Exec>("scriptLibraryDeviceTest") {
     group = "verification"
     description = "Verifies script deletion, confirmation, compilation cancellation and deployment guidance"
     dependsOn(":app:assembleDebug", ":app:assembleDebugAndroidTest", "adbTransportTest")
+    dependsOn(nativeCompilerFlavor.map { ":native-compiler-plugin:assemble${it}Debug" })
     deviceCommand("editor-device.cjs", lspCli.get(), "library")
 }
 
@@ -187,17 +204,10 @@ tasks.register<Exec>("stabilityDeviceTest") {
         lspCli.get())
 }
 
-val nativeCompilerAssets = tasks.register<Exec>("nativeCompilerAssets") {
-    inputs.file("scripts/build-native-compiler.py")
-    inputs.dir("scripts/native-compiler")
-    inputs.dir("third_party/notices/native-compiler")
-    inputs.file("script-compiler/src/main/cpp/compiler_process.c")
-    inputs.file("script-native/src/main/cpp/lsp_native_api.h")
-    inputs.file(androidSdk.map { "$it/ndk/29.0.14206865/source.properties" })
-    outputs.dir(layout.buildDirectory.dir("native-compiler/jniLibs"))
-    outputs.dir(layout.buildDirectory.dir("native-compiler/assets"))
-    outputs.file(layout.buildDirectory.file("native-compiler/distribution.json"))
-    commandLine("python3", "scripts/build-native-compiler.py", rootDir, androidSdk.get())
+tasks.register("nativeCompilerAssets") {
+    group = "build"
+    description = "Prepares the optional ARM64 and x86-64 native compiler plugins"
+    dependsOn(":native-compiler-plugin:prepareArm64Compiler", ":native-compiler-plugin:prepareX64Compiler")
 }
 
 val kotlinCompilerLibraries by configurations.creating

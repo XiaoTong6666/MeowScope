@@ -10,7 +10,12 @@ import sys
 import urllib.request
 import zipfile
 
+if len(sys.argv) != 4 or sys.argv[3] not in ('arm64-v8a', 'x86_64'):
+    raise SystemExit('Usage: build-native-compiler.py ROOT SDK arm64-v8a|x86_64')
 root, sdk = map(Path, sys.argv[1:3])
+abi = sys.argv[3]
+arch, target = {'arm64-v8a': ('aarch64', 'aarch64-linux-android'),
+                'x86_64': ('x86_64', 'x86_64-linux-android')}[abi]
 work = root / 'build/native-compiler'
 pins = json.loads((root / 'scripts/native-compiler/packages.json').read_text())
 ndk = sdk / 'ndk/29.0.14206865'
@@ -50,60 +55,60 @@ def package(record):
     return destination / 'data/data/com.termux/files/usr'
 
 
+records = [p for p in pins['packages'] if p['architecture'] == arch]
 with ThreadPoolExecutor(max_workers=4) as pool:
-    sources = dict(zip((p['architecture'] + '/' + p['package'] for p in pins['packages']),
-                       pool.map(package, pins['packages'])))
+    sources = dict(zip((p['architecture'] + '/' + p['package'] for p in records),
+                       pool.map(package, records)))
 
-output = work / 'jniLibs'
+distribution_dir = work / abi
+output = distribution_dir / 'jniLibs'
 shutil.rmtree(output, ignore_errors=True)
 runtime = {}
-for arch, abi, target in [('aarch64', 'arm64-v8a', 'aarch64-linux-android'),
-                          ('x86_64', 'x86_64', 'x86_64-linux-android')]:
-    index = {}
-    for key, directory in sources.items():
-        if not key.startswith(arch + '/'):
+index = {}
+for key, directory in sources.items():
+    if not key.startswith(arch + '/'):
+        continue
+    for folder in ['bin', 'lib']:
+        for path in (directory / folder).glob('*'):
+            if path.is_file():
+                index.setdefault(path.name, path)
+chosen = {'clang': index['clang-21'], 'lld': index['lld']}
+pending = list(chosen.values())
+system = {'libc.so', 'libm.so', 'libdl.so', 'liblog.so', 'libandroid.so'}
+while pending:
+    path = pending.pop()
+    dependencies = subprocess.check_output(['patchelf', '--print-needed', str(path)], text=True).split()
+    for name in dependencies:
+        if name in chosen or name in system:
             continue
-        for folder in ['bin', 'lib']:
-            for path in (directory / folder).glob('*'):
-                if path.is_file():
-                    index.setdefault(path.name, path)
-    chosen = {'clang': index['clang-21'], 'lld': index['lld']}
-    pending = list(chosen.values())
-    system = {'libc.so', 'libm.so', 'libdl.so', 'liblog.so', 'libandroid.so'}
-    while pending:
-        path = pending.pop()
-        dependencies = subprocess.check_output(['patchelf', '--print-needed', str(path)], text=True).split()
-        for name in dependencies:
-            if name in chosen or name in system:
-                continue
-            if name not in index:
-                raise RuntimeError('Missing native compiler dependency: ' + name)
-            chosen[name] = index[name]
-            pending.append(index[name])
-    names = {name: 'libmeowscope_cc_' + name.removeprefix('lib').replace('.so', '')
-             .replace('+', 'x').replace('-', '_').replace('.', '_') + '.so' for name in chosen}
-    names.update(clang='libmeowscope_clang.so', lld='libmeowscope_lld.so')
-    directory = output / abi
-    directory.mkdir(parents=True)
-    for name, source in chosen.items():
-        path = directory / names[name]
-        shutil.copyfile(source, path)
-        path.chmod(0o755)
-        # Private SONAMEs keep compiler libc++/LLVM out of the controller/module's dependencies.
-        arguments = ['patchelf', '--page-size', '16384', '--set-rpath', '$ORIGIN',
-                     '--set-soname', names[name]]
-        for dependency in subprocess.check_output(['patchelf', '--print-needed', str(source)], text=True).split():
-            if dependency in names:
-                arguments += ['--replace-needed', dependency, names[dependency]]
-        subprocess.run(arguments + [str(path)], check=True)
-    subprocess.run([str(host / 'bin' / (target + '29-clang')), '-std=c17', '-O2', '-Wall', '-Wextra', '-Werror',
-                    '-fPIE', '-pie', '-Wl,-z,max-page-size=16384',
-                    str(root / 'script-compiler/src/main/cpp/compiler_process.c'),
-                    '-o', str(directory / 'libmeowscope_compiler_process.so')], check=True)
-    runtime[abi] = {p.name: sha256(p) for p in sorted(directory.iterdir())}
+        if name not in index:
+            raise RuntimeError('Missing native compiler dependency: ' + name)
+        chosen[name] = index[name]
+        pending.append(index[name])
+names = {name: 'libmeowscope_cc_' + name.removeprefix('lib').replace('.so', '')
+         .replace('+', 'x').replace('-', '_').replace('.', '_') + '.so' for name in chosen}
+names.update(clang='libmeowscope_clang.so', lld='libmeowscope_lld.so')
+directory = output / abi
+directory.mkdir(parents=True)
+for name, source in chosen.items():
+    path = directory / names[name]
+    shutil.copyfile(source, path)
+    path.chmod(0o755)
+    # Private SONAMEs keep compiler libc++/LLVM out of the controller/module's dependencies.
+    arguments = ['patchelf', '--page-size', '16384', '--set-rpath', '$ORIGIN',
+                 '--set-soname', names[name]]
+    for dependency in subprocess.check_output(['patchelf', '--print-needed', str(source)], text=True).split():
+        if dependency in names:
+            arguments += ['--replace-needed', dependency, names[dependency]]
+    subprocess.run(arguments + [str(path)], check=True)
+subprocess.run([str(host / 'bin' / (target + '29-clang')), '-std=c17', '-O2', '-Wall', '-Wextra', '-Werror',
+                '-fPIE', '-pie', '-Wl,-z,max-page-size=16384',
+                str(root / 'script-compiler/src/main/cpp/compiler_process.c'),
+                '-o', str(directory / 'libmeowscope_compiler_process.so')], check=True)
+runtime[abi] = {p.name: sha256(p) for p in sorted(directory.iterdir())}
 
-assets = work / 'assets/compiler'
-shutil.rmtree(work / 'assets', ignore_errors=True)
+assets = distribution_dir / 'assets/compiler'
+shutil.rmtree(distribution_dir / 'assets', ignore_errors=True)
 assets.mkdir(parents=True)
 files = {}
 
@@ -117,16 +122,15 @@ def add_tree(path, prefix):
 add_tree(host / 'sysroot/usr/include', 'sysroot/usr/include')
 add_tree(host / 'lib/clang/21/include', 'clang/include')
 files['include/lsp_native_api.h'] = root / 'script-native/src/main/cpp/lsp_native_api.h'
-for abi, triple, machine in [('arm64-v8a', 'aarch64-linux-android', 'aarch64'),
-                             ('x86_64', 'x86_64-linux-android', 'x86_64')]:
-    libraries = host / 'sysroot/usr/lib' / triple
-    for name in ['libc++_static.a', 'libc++abi.a']:
-        files['sysroot/usr/lib/' + triple + '/' + name] = libraries / name
-    files['sysroot/usr/lib/' + triple + '/libunwind.a'] = host / ('lib/clang/21/lib/linux/' + machine + '/libunwind.a')
-    for file in sorted((libraries / '29').iterdir()):
-        if file.suffix in ['.so', '.o']:
-            files['sysroot/usr/lib/' + triple + '/29/' + file.name] = file
-    files['builtins/' + abi + '.a'] = host / ('lib/clang/21/lib/linux/libclang_rt.builtins-' + machine + '-android.a')
+triple, machine = target, arch
+libraries = host / 'sysroot/usr/lib' / triple
+for name in ['libc++_static.a', 'libc++abi.a']:
+    files['sysroot/usr/lib/' + triple + '/' + name] = libraries / name
+files['sysroot/usr/lib/' + triple + '/libunwind.a'] = host / ('lib/clang/21/lib/linux/' + machine + '/libunwind.a')
+for file in sorted((libraries / '29').iterdir()):
+    if file.suffix in ['.so', '.o']:
+        files['sysroot/usr/lib/' + triple + '/29/' + file.name] = file
+files['builtins/' + abi + '.a'] = host / ('lib/clang/21/lib/linux/libclang_rt.builtins-' + machine + '-android.a')
 archive = assets / 'native-toolchain.zip'
 with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as output_zip:
     for name, path in sorted(files.items()):
@@ -139,8 +143,6 @@ notices.mkdir()
 for name in ['NOTICE', 'NOTICE.toolchain']:
     shutil.copyfile(ndk / name, notices / ('ndk-' + name))
 for key, source in sources.items():
-    if not key.startswith('aarch64/'):
-        continue
     for file in (source / 'share/doc').rglob('*'):
         if file.is_file() and any(part in file.name.lower() for part in ['copyright', 'license', 'copying', 'notice']):
             shutil.copyfile(file, notices / (key.split('/')[1] + '-' + file.name))
@@ -148,6 +150,7 @@ for file in (root / 'third_party/notices/native-compiler').iterdir():
     if file.is_file():
         shutil.copyfile(file, notices / file.name)
 distribution = {'clang': '21.1.8', 'ndk': '29.0.14206865', 'runtime': runtime,
-                'toolchainSha256': sha256(archive), 'packages': pins}
-(work / 'distribution.json').write_text(json.dumps(distribution, indent=2) + '\n')
+                'toolchainSha256': sha256(archive),
+                'packages': {'repository': pins['repository'], 'packages': records}}
+(distribution_dir / 'distribution.json').write_text(json.dumps(distribution, indent=2) + '\n')
 print('Android native compiler ready:', ', '.join(runtime), 'headers/libraries:', len(files))

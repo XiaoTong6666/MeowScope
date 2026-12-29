@@ -1,7 +1,8 @@
 # Android C/C++ compiler distribution
 
-MeowScope packages the published Termux Android builds of LLVM/Clang/LLD 21.1.8,
-with their runtime dependencies. Exact package versions, URLs and SHA-256 values
+The optional MeowScope compiler plugin packages the published Termux Android builds
+of LLVM/Clang/LLD 21.1.8 with their runtime dependencies, one ABI per APK.
+The main application does not bundle these binaries. Exact package versions, URLs and SHA-256 values
 are pinned in `scripts/native-compiler/packages.json`. No Termux application or
 service is required at runtime.
 
@@ -13,7 +14,7 @@ installed native library directory, without executing writable app data.
 
 Headers, system library stubs, static C++ runtime and compiler builtins come from
 Android NDK 29.0.14206865. The NDK notices and license files contained in the
-downloaded packages are included in APK assets under
+downloaded packages are included in each plugin APK’s assets under
 `compiler/native-notices/`.
 
 Upstream sources and licenses:

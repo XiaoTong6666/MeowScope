@@ -90,7 +90,8 @@ public final class CompilerService extends Service {
             if (language.nativeCode()) {
                 if (android.os.Build.VERSION.SDK_INT < 29)
                     throw new IOException(getString(R.string.native_android_version));
-                File distribution = library("native-toolchain.zip");
+                NativeCompilerPlugin plugin = NativeCompilerPlugin.installed(this);
+                File distribution = library(plugin.context, "native-toolchain.zip");
                 File toolchain = NativeCompiler.unpack(
                         distribution, new File(getNoBackupFilesDir(), "native-toolchain-v1"), sha256(distribution));
                 result = new NativeCompiler()
@@ -99,7 +100,7 @@ public final class CompilerService extends Service {
                                 entry,
                                 source,
                                 toolchain,
-                                new File(getApplicationInfo().nativeLibraryDir),
+                                plugin.executables,
                                 android.os.Build.SUPPORTED_ABIS[0],
                                 Process.myPid(),
                                 library("android.jar"),
@@ -142,10 +143,14 @@ public final class CompilerService extends Service {
     }
 
     private File library(String name) throws Exception {
+        return library(this, name);
+    }
+
+    private File library(android.content.Context resources, String name) throws Exception {
         File directory = new File(getNoBackupFilesDir(), "compiler-v2");
         Files.createDirectories(directory.toPath());
         String expected;
-        try (InputStream input = getAssets().open("compiler/" + name + ".sha256")) {
+        try (InputStream input = resources.getAssets().open("compiler/" + name + ".sha256")) {
             expected = new String(ScriptLibrary.readBounded(this, input, 128), StandardCharsets.US_ASCII).trim();
         }
         File output = new File(directory, name);
@@ -153,7 +158,7 @@ public final class CompilerService extends Service {
         File temporary = new File(directory, name + ".tmp");
         Files.deleteIfExists(temporary.toPath());
         try {
-            try (InputStream input = getAssets().open("compiler/" + name);
+            try (InputStream input = resources.getAssets().open("compiler/" + name);
                     OutputStream stream = new FileOutputStream(temporary)) {
                 byte[] buffer = new byte[8192];
                 int count;
