@@ -6,8 +6,11 @@ import android.app.*;
 import android.content.*;
 import android.net.Uri;
 import android.os.*;
+import io.github.xiaotong6666.meowscope.R;
 import io.github.xiaotong6666.meowscope.editor.*;
 import io.github.xiaotong6666.meowscope.protocol.StartupProfile;
+import io.github.xiaotong6666.meowscope.ui.ComposeUi;
+import io.github.xiaotong6666.meowscope.ui.UiNavigation;
 import java.io.*;
 import java.util.*;
 import org.json.*;
@@ -284,23 +287,21 @@ final class MethodObservationHarness {
         try {
             long until = SystemClock.elapsedRealtime() + 15000;
             String[] status = {""};
-            var field = ObservationActivity.class.getDeclaredField("status");
-            field.setAccessible(true);
             do {
                 instrumentation.runOnMainSync(() -> {
                     try {
-                        status[0] = ((android.widget.TextView) field.get(activity))
-                                .getText()
-                                .toString();
+                        status[0] = ComposeUi.tag(activity, "timeline-status").getText();
                     } catch (Exception failure) {
                         throw new IllegalStateException(failure);
                     }
                 });
-                if (status[0].contains("已读至")) break;
+                if (status[0].contains(UiNavigation.prefix(context, R.string.events_progress))) break;
                 TimelineTestLauncher.refreshIfDisconnected(instrumentation, activity, status[0]);
                 Thread.sleep(100);
             } while (SystemClock.elapsedRealtime() < until);
-            check(status[0].contains("已读至"), "Timeline UI failed: " + status[0]);
+            check(
+                    status[0].contains(UiNavigation.prefix(context, R.string.events_progress)),
+                    "Timeline UI failed: " + status[0]);
             Uri export = Uri.parse("content://" + MODULE + ".test.export/timeline");
             context.getContentResolver().call(export, "reset", null, null);
             try {
@@ -310,17 +311,19 @@ final class MethodObservationHarness {
                 do {
                     instrumentation.runOnMainSync(() -> {
                         try {
-                            status[0] = ((android.widget.TextView) field.get(activity))
-                                    .getText()
-                                    .toString();
+                            status[0] =
+                                    ComposeUi.tag(activity, "timeline-status").getText();
                         } catch (Exception failure) {
                             throw new IllegalStateException(failure);
                         }
                     });
-                    if (status[0].startsWith("已导出")) break;
+                    if (status[0].equals(context.getResources().getQuantityString(R.plurals.events_exported, 16, 16)))
+                        break;
                     Thread.sleep(50);
                 } while (SystemClock.elapsedRealtime() < until);
-                check(status[0].startsWith("已导出"), "Export failed: " + status[0]);
+                check(
+                        status[0].equals(context.getResources().getQuantityString(R.plurals.events_exported, 16, 16)),
+                        "Export failed: " + status[0]);
                 List<String> exported = context.getContentResolver()
                         .call(export, "read", null, null)
                         .getStringArrayList("rows");

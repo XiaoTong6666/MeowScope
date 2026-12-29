@@ -1,0 +1,484 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Common actions and main navigation -->
+    <string name="app_name">MeowScope</string>
+    <string name="tab_home">主页</string>
+    <string name="tab_configuration">配置</string>
+    <string name="tab_settings">设置</string>
+    <string name="nav_expand">展开导航栏</string>
+    <string name="nav_collapse">收起导航栏</string>
+    <string name="back">返回</string>
+    <string name="cancel">取消</string>
+    <string name="refresh">刷新</string>
+    <string name="delete">删除</string>
+    <string name="yes">是</string>
+    <string name="no">否</string>
+
+    <!-- Home and configuration -->
+    <string name="workspace">工作区</string>
+    <string name="new_script">新建脚本</string>
+    <string name="script_languages">Java、Kotlin、C 或 C++</string>
+    <string name="library">脚本库</string>
+    <plurals name="script_count">
+        <item quantity="other">%1$d 个脚本</item>
+    </plurals>
+    <string name="recent_documents">最近编辑</string>
+    <string name="device_info">本机环境</string>
+    <string name="projects">本地项目</string>
+    <string name="native_modules">C/C++ 原生模块</string>
+    <string name="native_modules_summary">C17 · C++17 · 预编译 .so</string>
+    <string name="runtime">运行环境</string>
+    <string name="connections">连接与作用域</string>
+    <string name="connections_summary">查看框架、管理应用和目标进程</string>
+    <string name="import_deploy">导入与部署</string>
+    <string name="import_deploy_summary">打开外部 .dexs 包和管理启动配置</string>
+    <string name="framework_checking">正在检查框架</string>
+    <string name="framework_connected">框架已连接</string>
+    <string name="framework_disconnected">框架未连接</string>
+    <string name="framework_hint">点此查看连接与作用域</string>
+    <plurals name="scoped_app_count">
+        <item quantity="other">%1$d 个作用域应用</item>
+    </plurals>
+
+    <!-- Settings and about -->
+    <string name="services">服务</string>
+    <string name="mcp_title">HTTP MCP</string>
+    <string name="mcp_summary">管理监听地址、端口和访问令牌</string>
+    <string name="application">应用</string>
+    <string name="about_app">关于 MeowScope</string>
+    <string name="appearance">外观</string>
+    <string name="theme">主题</string>
+    <string-array name="theme_options">
+        <item>跟随系统</item>
+        <item>浅色</item>
+        <item>深色</item>
+        <item>动态色 · 跟随系统</item>
+        <item>动态色 · 浅色</item>
+        <item>动态色 · 深色</item>
+    </string-array>
+    <string name="blur">玻璃模糊</string>
+    <string name="blur_summary">导航栏、顶栏和弹窗的背景模糊</string>
+    <string name="blur_unsupported">需要 Android 13 或更高版本</string>
+    <string name="smooth_corners">平滑圆角</string>
+    <string name="about">关于</string>
+    <string name="architectures">处理器架构</string>
+    <string name="components">应用组件</string>
+    <string name="compilers">编译器</string>
+    <string name="user_interface">用户界面</string>
+
+    <!-- Script library -->
+    <string name="library_read_failed">读取脚本库失败：%1$s</string>
+    <string name="existing_libraries">已有原生库</string>
+    <string name="prebuilt_dartplant">预编译 .so / DartPlant</string>
+    <string name="prebuilt_summary">添加到加载脚本或导入完整包</string>
+    <string name="my_modules">我的模块 · %1$d</string>
+    <string name="my_scripts">我的脚本 · %1$d</string>
+    <string name="no_modules">还没有原生模块</string>
+    <string name="no_scripts">还没有脚本</string>
+    <string name="prebuilt_libraries">预编译原生库</string>
+    <string name="deploy_with_script">原生模块与脚本一起部署</string>
+    <string name="add_attachment">添加 .so 附件</string>
+    <string name="add_attachment_summary">在 Java 或 Kotlin 编辑器中添加原生库，选择 LSP 原生入口，再保存并编译。DartPlant 使用自己的 LSP 适配库和 JNI 声明。</string>
+    <string name="new_kotlin_loader">新建 Kotlin 加载脚本</string>
+    <string name="import_dexs">导入 .dexs</string>
+    <string name="import_dexs_summary">使用已经打包的脚本和原生库</string>
+    <string name="native_update_hint">原生库更新需要发布启动配置并结束目标进程，下次启动时加载。</string>
+    <string name="deployment_history">部署记录</string>
+    <string name="deleted_deployments">已删除源码的部署记录</string>
+    <string name="no_deployments">暂无部署记录</string>
+    <string name="deleted_deployment_summary">管理部署 · 本地源码已删除</string>
+    <string name="deployment_history_hint">可以查询或停止已部署的脚本，也可以停用启动配置。保留记录不表示脚本仍在运行。</string>
+    <string name="native_toolchain">原生模块 · Clang 21</string>
+    <string name="script_platform">脚本 · Android API 35</string>
+    <string name="create_module">新建 %1$s 模块</string>
+    <string name="create_script">新建 %1$s 脚本</string>
+    <string name="history">历史记录</string>
+    <string name="compiled">已编译</string>
+    <string name="not_compiled">待编译</string>
+    <string name="delete_script_named">删除脚本「%1$s」</string>
+    <string name="delete_script_title">删除脚本？</string>
+    <string name="delete_script_message">删除「%1$s」的本地源码、编译产物和原生库附件？此操作无法撤销。</string>
+    <string name="delete_cancels_compile">正在进行的编译也会取消。</string>
+    <string name="delete_keeps_deployment">删除本地文件不会停止已部署的脚本或停用启动配置。删除后仍可从“已删除源码的部署记录”进入管理。</string>
+    <string name="delete_local_files">删除本地文件</string>
+    <string name="script_deleted">已删除「%1$s」</string>
+    <string name="delete_failed">删除未完成：%1$s</string>
+    <string name="manage_deployments">管理部署</string>
+
+    <!-- Editor -->
+    <string name="script_editor">脚本编辑</string>
+    <string name="native_editor_title">%1$s 原生模块</string>
+    <string name="script_editor_title">%1$s 脚本</string>
+    <string name="save_source">保存源码</string>
+    <string name="script_name">脚本名称</string>
+    <string name="generated_entry">加载入口（自动生成）</string>
+    <string name="entry_class">入口完整类名</string>
+    <string name="native_source_hint">单文件 C17 / C++17，支持 NDK 标准头文件和 lsp_native_api.h。导出 native_init 后会自动打包当前设备 ABI 的 .so。</string>
+    <string name="source_language">%1$s 源码</string>
+    <string name="unsaved_changes">有未保存的修改。</string>
+    <string name="source_compiled">当前源码已编译。</string>
+    <string name="source_saved">源码已保存，尚无匹配的编译产物。</string>
+    <string name="cancel_compile">取消编译</string>
+    <string name="save_compile">保存并编译</string>
+    <string name="build_deploy">构建与部署</string>
+    <string name="attachments">原生库附件</string>
+    <plurals name="attachment_count">
+        <item quantity="other">%1$d 个文件 · .so / DartPlant</item>
+    </plurals>
+    <string name="select_deploy_stop">选择目标、部署与停止</string>
+    <string name="document">文档</string>
+    <string name="reload_saved_source">重新读取已保存源码</string>
+    <string name="delete_script">删除脚本</string>
+    <string name="unsaved_source">源码尚未保存</string>
+    <string name="save_before_leaving">要在返回前保存修改吗？</string>
+    <string name="save_and_return">保存并返回</string>
+    <string name="keep_editing">继续编辑</string>
+    <string name="discard_changes">放弃修改</string>
+    <string name="reload_source_title">重新读取源码？</string>
+    <string name="reload_source_prompt">放弃当前未保存的修改，读取脚本库中的最新源码？</string>
+    <string name="reload_source">重新读取</string>
+    <string name="diagnostics">编译诊断</string>
+    <string name="diagnostics_unreadable">诊断记录无法读取</string>
+    <string name="recompile">请重新编译。</string>
+
+    <!-- Native attachments -->
+    <string name="prebuilt_files">预编译库</string>
+    <string name="add_so">添加 .so 文件</string>
+    <string name="add_so_summary">支持 arm64-v8a 和 x86_64。同 ABI 同名库会替换，编译时与脚本一起打包。需要 Android 10 和 LSP Native API v2。</string>
+    <string name="cancel_native_import">取消原生库导入</string>
+    <string name="add_library">添加原生库 (.so)</string>
+    <plurals name="library_details">
+        <item quantity="other">%1$s · %2$s · %3$d 字节</item>
+    </plurals>
+    <string name="native_entry">LSP 原生入口 · %1$s</string>
+    <string name="copy_loader">复制加载代码 · %1$s</string>
+    <string name="remove_library">移除 %1$s (%2$s)</string>
+    <string name="prebuilt_help">预编译库与 DartPlant 用法</string>
+    <string name="entry_from_source">源码自动编译为入口库</string>
+    <string name="entry_from_source_detail">此处可以添加依赖库，复制 dlopen 加载代码。</string>
+    <string name="choose_entry">选择入口库</string>
+    <string name="choose_entry_detail">勾选导出 native_init 的主库，依赖库不勾选。DartPlant 需要匹配的 LSP 适配库和 JNI 声明。</string>
+    <string name="use_loader">使用加载代码</string>
+    <string name="use_loader_detail">在脚本入口类中加载库，保存并编译。需要早加载时选择下次启动生效。停止脚本不会卸载原生库。</string>
+
+    <!-- Files and editing -->
+    <string name="open_script_failed">无法打开脚本：%1$s</string>
+    <string name="save_failed">保存失败：%1$s</string>
+    <string name="read_failed">读取失败：%1$s</string>
+    <string name="picker_unavailable">系统文档选择器不可用，请启用后重试。</string>
+    <string name="native_import_canceling">正在取消原生库导入…</string>
+    <string name="entry_saved">入口配置已保存，请重新编译。</string>
+    <string name="entry_update_failed">入口配置未完成：%1$s</string>
+    <string name="generate_loader_failed">加载代码生成失败：%1$s</string>
+    <string name="native_loader_copied">加载代码已复制，请按库的原生接口使用并管理句柄。</string>
+    <string name="script_loader_copied">加载代码已复制，请放入脚本入口类；JNI 声明须与库匹配。</string>
+    <string name="library_removed">原生库已移除，请重新编译。</string>
+    <string name="remove_failed">移除未完成：%1$s</string>
+    <string name="select_so">请选择系统文档提供的 .so 文件。</string>
+    <string name="checking_library">正在读取并校验原生库…</string>
+    <string name="provider_busy">上一文档提供方仍未结束，请稍后重试或重启控制端。</string>
+    <string name="file_unreadable">无法读取所选文件</string>
+    <string name="library_added">已添加 %1$s，请确认入口库并重新编译。</string>
+    <string name="native_import_canceled">原生库导入已取消。</string>
+    <string name="native_import_failed">原生库导入失败：%1$s</string>
+    <string name="compile_status_failed">读取编译状态失败：%1$s</string>
+
+    <!-- Library storage -->
+    <string name="script_template_comment">使用 %1$s 或 %2$s 注册 Hook。</string>
+    <string name="invalid_library_record">无效的原生库记录</string>
+    <string name="too_many_libraries">原生库数量过多</string>
+    <string name="duplicate_library">重复的原生库</string>
+    <string name="entry_mismatch">同名库的入口配置须一致</string>
+    <string name="libraries_too_large">原生库总大小超过 8 MiB</string>
+    <string name="revision_conflict">脚本已变化，请重新读取后再操作。</string>
+    <string name="invalid_script_id">无效的脚本身份</string>
+    <string name="save_record_failed">无法保存部署记录</string>
+    <string name="script_id_mismatch">脚本身份不匹配</string>
+    <string name="script_language_mismatch">脚本身份已用于另一种语言</string>
+    <string name="library_full">脚本库最多保存 32 个脚本</string>
+    <string name="default_module_name">新 %1$s 模块</string>
+    <string name="default_script_name">新脚本</string>
+    <string name="invalid_script_name">名称须为 1～80 字符</string>
+    <string name="library_too_large">原生库超过 8 MiB</string>
+    <string name="reserved_library_name">此库名保留给当前 C/C++ 编译产物</string>
+    <string name="library_check_failed">原生库校验失败：%1$s</string>
+    <string name="compile_type_mismatch">编译结果类型不匹配</string>
+    <string name="compile_first">当前源码尚未编译成功，请回编辑页编译</string>
+    <string name="artifact_check_failed">编译产物校验失败，请重新编译</string>
+    <string name="invalid_artifact_record">无效的编译产物记录</string>
+    <string name="file_too_large">文件超过大小限制</string>
+
+    <!-- Compilation -->
+    <string name="job_not_found">编译任务不存在或记录已过期</string>
+    <string name="compile_canceling">取消中，等待编译器结束…</string>
+    <string name="compile_saving">正在保存编译结果…</string>
+    <string name="compiling_native">正在手机上编译 %1$s → 原生模块…</string>
+    <string name="compiling_dex">正在手机上编译 %1$s → DEX…</string>
+    <string name="compiler_busy">已有编译任务，请等待或取消后再试</string>
+    <string name="delete_after_publish">编译结果正在保存，请稍后再删除。</string>
+    <string name="compile_aborted">编译意外终止，未发布新产物。</string>
+    <string name="compile_superseded">源码已变化或原生库已更新，本次结果未替换当前脚本，请重新编译。</string>
+    <string name="compile_success">编译成功，可选择目标部署。</string>
+    <string name="compile_failure">编译失败，请查看诊断；目标中已有脚本继续运行。</string>
+    <string name="compile_timeout">编译超时，未发布新产物。</string>
+    <string name="compile_canceled">编译已取消，未发布新产物。</string>
+    <string name="compile_incomplete">编译未完成：%1$s %2$s</string>
+    <string name="compiler_connection_timeout">编译进程连接超时</string>
+    <string name="compiler_exited">编译进程意外退出，可以重新编译</string>
+    <string name="compiler_not_ready">旧编译进程尚未恢复，请重新编译</string>
+    <string name="compiler_start_failed">无法启动编译进程</string>
+    <string name="native_android_version">原生编译需要 Android 10 或更新版本</string>
+    <string name="dependency_check_failed">编译依赖校验失败</string>
+    <string name="dependency_read_only_failed">编译依赖无法设为只读</string>
+
+    <!-- MCP settings and notification -->
+    <string name="mcp_off">未开启</string>
+    <string name="mcp_starting">正在开启…</string>
+    <string name="mcp_running">运行中</string>
+    <string name="mcp_stopping">正在关闭连接…</string>
+    <string name="mcp_failed">服务失败：%1$s</string>
+    <string name="service_status">服务状态</string>
+    <string name="mcp_local_address">本机连接地址</string>
+    <string name="port">端口</string>
+    <string name="mcp_start">开启 MCP</string>
+    <string name="mcp_stop">停止 MCP</string>
+    <string name="connection_settings">连接配置</string>
+    <string name="copy_mcp_config">复制 MCP 连接配置</string>
+    <string name="copy_token">复制访问令牌</string>
+    <string name="mcp_notice">监听 0.0.0.0。其他设备连接时，将配置中的 127.0.0.1 替换为手机 IP。配置包含访问令牌，停止后失效，重新开启会生成新令牌。</string>
+    <string name="mcp_features">可用功能</string>
+    <string name="mcp_workspace">脚本工作区</string>
+    <string name="mcp_workspace_summary">通过 HTTP MCP 编辑脚本、编译源码和读取诊断</string>
+    <string name="mcp_targets">目标管理</string>
+    <string name="mcp_targets_summary">使用已有的 LSP 作用域与授权管理目标、脚本和观察结果</string>
+    <string name="invalid_port">端口必须在 1024–65535 之间</string>
+    <string name="token_copied">已复制访问令牌</string>
+    <string name="config_copied">已复制连接配置</string>
+    <string name="copy_failed">复制失败：%1$s</string>
+    <string name="mcp_channel">MCP 服务</string>
+    <string name="mcp_notification_title">MeowScope MCP 已开启</string>
+    <string name="mcp_notification_text">客户端可编辑和编译脚本；点击管理连接</string>
+    <string name="stop">停止</string>
+
+    <!-- Connection and deployment pages -->
+    <string name="app_scope">应用作用域</string>
+    <string name="deployment">脚本部署</string>
+    <string name="sessions">会话管理</string>
+    <string name="startup">启动配置</string>
+    <string name="inspection">日志与观察</string>
+    <string name="java_reload">Java 框架热重载</string>
+    <string name="deployment_management">部署管理</string>
+    <string name="manage">管理</string>
+    <string name="script_file">脚本文件</string>
+    <string name="choose_bundle">选择预编译 .dexs 脚本</string>
+    <string name="cancel_import">取消文件导入</string>
+    <string name="load_mode">加载方式</string>
+    <string name="deployment_time">生效时间</string>
+    <string-array name="deployment_modes">
+        <item>立即生效</item>
+        <item>下次启动生效</item>
+        <item>发布并结束所选进程（下次启动加载）</item>
+    </string-array>
+    <string name="startup_stage">启动阶段</string>
+    <string-array name="startup_stages">
+        <item>Application 创建前（默认）</item>
+        <item>Factory 创建前（高级，API 29+）</item>
+    </string-array>
+    <string name="native_restart_hint">更新原生库后需结束进程并重新打开目标。停止脚本不会卸载原生库。</string>
+    <string name="view">查看</string>
+    <string name="open_logs">打开目标日志页</string>
+    <string name="open_timeline">本次脚本观察时间线</string>
+    <string name="actions">操作</string>
+    <string name="script_id">脚本 ID</string>
+    <string name="startup_process">启动进程名</string>
+    <string name="startup_process_hint">留空使用包名，* 表示所有进程。</string>
+    <string name="target_package">目标包名</string>
+    <string name="connection">连接</string>
+    <string name="no_ready_targets">暂无已就绪目标</string>
+    <string name="refresh_targets_hint">刷新以查看框架连接和目标进程</string>
+    <string name="target_process">目标进程</string>
+    <string name="processing">处理中…</string>
+    <string name="source_artifact">源码脚本：%1$s\n原生库：%2$d 个；部署时将校验源码、原生库配置及编译产物。</string>
+    <string name="deployment_record">部署记录：%1$s\n本地源码已删除。仍可查询和停止已有会话，或停用启动配置；此页不再部署新的脚本。</string>
+    <string name="no_bundle_selected">尚未选择外部 .dexs 脚本</string>
+    <string name="selected_script">所选脚本：%1$s</string>
+    <string name="import_cancel_requested">已请求取消文件导入，没有部署脚本；提供方未响应时，后台读取可能仍在收尾。</string>
+    <string name="import_saving">文件读取已完成，正在保存选择；没有部署脚本。</string>
+    <string name="select_session_first">请先部署脚本或接管目标已有脚本。</string>
+    <string name="select_target_first">请先刷新并选择已就绪目标</string>
+    <string name="selected_bundle">已选择的 .dexs</string>
+    <string name="refresh_targets">刷新连接与目标</string>
+    <string name="connection_details">LSP API %1$d\n已授权：%2$s\n已就绪目标：%3$d</string>
+    <string name="request_scope">申请目标作用域</string>
+    <string name="scope_pending">授权请求仍待用户处理，请在 LSP 通知中确认；授权后需重启尚未注入的目标。</string>
+    <string name="remove_scope">移除目标作用域</string>
+    <string name="enable_isolated">允许隔离子进程调试</string>
+    <string name="disable_isolated">关闭后续隔离子进程注入</string>
+    <string name="root_trace">Root syscall 观察</string>
+    <string name="trace_opened">已打开 syscall 采集准备页面。</string>
+    <string name="deploy_selected">部署所选脚本</string>
+    <string name="previous_unconfirmed">上次操作尚未确认，请先查询本次脚本状态。</string>
+    <string name="choose_bundle_first">请先选择预编译 .dexs 脚本。</string>
+    <string name="deploy_example">部署内置测试脚本</string>
+    <string name="example_target_only">内置示例仅适用于 meowscope 测试目标；其他目标请选择相应的 .dexs 脚本。</string>
+    <string name="stop_script">停止本次脚本</string>
+    <string name="stop_session">仅停止当前会话（保留启动配置）</string>
+    <string name="end_process">结束所选进程（保留启动配置）</string>
+    <string name="check_exit">查询上次进程退出结果</string>
+    <string name="exit_not_requested">尚未请求结束进程。</string>
+    <string name="check_startup">查询启动配置</string>
+    <string name="startup_unconfirmed">上次配置提交结果未确认，请重新发布或停用。</string>
+    <string name="startup_scheduled">已安排：%1$s / %2$s，版本 %3$d，配置 %4$d，%5$s</string>
+    <string name="startup_missing">此脚本没有启动配置。</string>
+    <string name="startup_session_hint">启动配置与当前会话分别确认；请用接管按钮查看在线版本。</string>
+    <string name="pending_stop_count">待确认停止的目标实例：%1$d</string>
+    <string name="disable_startup">停用启动配置并停止脚本</string>
+    <string name="take_over">接管目标已有脚本</string>
+    <string name="check_script">查询本次脚本状态</string>
+    <string name="no_current_script">没有本次部署的脚本</string>
+    <string name="stop_waiting">放弃等待（不会停止脚本）</string>
+    <string name="no_pending_request">没有未确认的请求。</string>
+    <string name="waiting_cleared">已清除本地等待，原请求是否执行仍未知；没有停止任何脚本。请确认目标状态后再操作。</string>
+    <string name="native_capabilities">查看 Native 能力</string>
+    <string name="native_info">LSP Native API：%1$s\n原生模块使用 LSP 的 C/C++ 接口；更换原生库需要重启目标。</string>
+    <string name="native_lazy">按需加载，尚未初始化</string>
+    <string name="read_target_logs">读取目标日志</string>
+    <string name="no_logs">暂无日志</string>
+    <string name="reload_all">Java 框架热重载（此目标全部脚本）</string>
+    <string name="check_reload">查询框架热重载结果</string>
+    <string name="reload_not_requested">本页尚未发起热重载请求。</string>
+    <string name="refresh_takeover">请刷新目标并重新接管脚本。</string>
+    <string name="stop_session_only">仅停止当前会话；已有启动配置仍然有效。</string>
+    <string name="stop_unconfirmed">停止请求尚未确认，请先查询本次脚本状态。</string>
+    <string name="session_id_pending">部署尚未返回会话身份，请先查询；此时不能把旧会话当作本次部署停止。</string>
+    <string name="previous_action_pending">上次操作尚未确认，请先查询本次脚本状态；等待不表示未执行或已停止。</string>
+    <string name="generation_limit">脚本版本已达上限，请重启目标</string>
+    <string name="save_version_failed">无法保存脚本版本</string>
+    <string name="startup_updated">下次启动版本已更新为 %1$d。\n当前实例：</string>
+    <string name="enter_package_or_target">请填写目标包名，或选择在线目标</string>
+    <string name="no_active_startup">没有启用的启动配置。</string>
+    <string name="save_request_failed">无法保存请求身份，尚未发送部署命令</string>
+    <string name="pending_session_mismatch">目标返回的待确认会话身份不匹配</string>
+    <string name="save_pending_session_failed">已取得待确认会话，但无法保存身份</string>
+    <string name="save_request_state_failed">未能保存本地请求状态，请重新查询确认</string>
+    <string name="select_script_file">请选择系统文档提供的脚本文件。</string>
+    <string name="import_finishing">上次导入仍在收尾，请稍后重试；没有发送部署命令。</string>
+    <string name="uploading_script">正在上传所选脚本，尚未部署…</string>
+    <string name="provider_busy_no_deploy">上一文档提供方仍未结束；请稍后重试或重启控制端。没有部署脚本。</string>
+    <string name="select_dexs">请选择 .dexs 脚本产物</string>
+    <string name="filename_too_long">文件名过长</string>
+    <plurals name="bundle_selected">
+        <item quantity="other">已选择：%1$s，%2$d 字节。请选择目标和脚本 ID，再点部署。</item>
+    </plurals>
+    <string name="import_canceled">文件导入已取消，没有部署脚本。</string>
+    <string name="import_failed">导入未完成：%1$s</string>
+    <string name="session_mismatch">目标返回的会话身份不匹配</string>
+    <string name="save_session_failed">会话已更新，但无法保存；退出后可能需要重新确认状态</string>
+    <string name="startup_published">启动配置已发布，脚本版本 %1$d，配置版本 %2$d。</string>
+    <string name="process_exited">已确认所选进程退出（PID %1$d）。\n重新打开目标后加载启动配置；系统也可能自动拉起。其他进程需分别处理。</string>
+    <string name="startup_armed">已安排下次启动，脚本版本 %1$d，配置版本 %2$d。\n可用“结束所选进程”后重新打开目标，再刷新连接并接管已有脚本。</string>
+    <string name="scope_granted">作用域已授权；尚未注入的目标需要重启后刷新。</string>
+    <string name="scope_denied">作用域申请未获批准。</string>
+    <string name="action_done">操作已完成。</string>
+    <string name="script_state">脚本状态：%1$s</string>
+    <string name="script_state_detail">%1$s，版本 %2$d\n本代清理完成：%3$s；待清理旧代：%4$d</string>
+    <string name="script_failures">运行错误 %1$d 次；最近阶段：%2$s\n%3$s</string>
+    <string name="waiting_for_target">等待目标进程回应（可能处于后台冻结），尚未确认执行；目标恢复后请重新查询。</string>
+    <string name="revocation_pending">作用域已移除，正在等待目标确认停止；不能据此认为资源已释放。</string>
+    <string name="target_busy">目标仍在处理，尚未确认完成；请刷新状态。</string>
+    <string name="action_incomplete">操作未完成：%1$s\n%2$s</string>
+    <string name="save_exit_failed">无法保存进程退出请求身份。</string>
+
+    <!-- Logs and timelines -->
+    <string name="read_export">读取与导出</string>
+    <string name="read_next">读取下一页 / 刷新</string>
+    <string name="export_events">导出已读取事件</string>
+    <string name="no_events">暂无已读取事件。</string>
+    <string name="target_logs">目标日志</string>
+    <string name="logs_open_hint">请从目标控制页打开日志。</string>
+    <string name="logs_read_failed">读取未完成：%1$s\n%2$s\n游标未前进，可稍后重试。</string>
+    <string name="logs_gap">[部分早期日志已被目标缓冲区淘汰]</string>
+    <string name="logs_limit">[页面仅保留最近 48K 字符]</string>
+    <string name="logs_progress">已读至 %1$d · 目标保留 %2$d～%3$d</string>
+    <string name="timeline">脚本观察时间线</string>
+    <string name="timeline_open_hint">请从脚本控制页接管会话后打开。</string>
+    <string name="timeline_limit">每次读取最多 16 条；页面保留最近 512 条已读取事件。</string>
+    <string name="read_events_first">尚未读取事件。</string>
+    <string name="save_picker_unavailable">系统文件保存界面不可用。</string>
+    <string name="events_read_failed">读取未完成：%1$s。游标未前进，可稍后重试。</string>
+    <string name="events_gap">[部分早期事件已被缓冲区淘汰]</string>
+    <string name="event_window">窗口 %1$d</string>
+    <string name="events_limit">[仅显示最近 48K 字符]</string>
+    <string name="events_progress">已读至 %1$d / %2$d；淘汰 %3$d；观察错误 %4$d。导出只包含已读取的 %5$d 条事件。</string>
+    <string name="events_invalid">事件数据校验失败，请重新读取。</string>
+    <string name="nothing_to_export">没有可导出的事件，请重新读取。</string>
+    <string name="export_writing">正在写入已读取事件…</string>
+    <string name="export_busy">上次导出仍在写入，请稍后重试。</string>
+    <plurals name="events_exported">
+        <item quantity="other">已导出 %1$d 条已读取事件。</item>
+    </plurals>
+    <string name="export_incomplete">导出未完成：%1$s</string>
+    <string name="export_failed">导出失败：%1$s</string>
+
+    <!-- Trace status -->
+    <string name="syscall_numbers">syscall 编号，英文逗号分隔</string>
+    <string name="capture">采集</string>
+    <string name="prepare_capture">准备采集（申请 root）</string>
+    <string name="capture_refresh">刷新状态 / 读取下一页</string>
+    <string name="capture_stop">停止并清理采集器</string>
+    <string name="capture_hint">每次采集最多 60 秒。等待 READY 后再触发业务或启动新进程，关闭页面仍会采集到租约结束。</string>
+    <string name="window_marker">窗口标记</string>
+    <string name="mark_export">标记与导出</string>
+    <string name="record_marker">记录窗口标记</string>
+    <string name="select_package_first">请先选择目标包。</string>
+    <string name="syscall_defaults">默认观察 clock_gettime、kill、getpid。用户态 vDSO 调用不会产生内核事件。</string>
+    <string name="invalid_capture_response">采集响应校验失败：%1$s</string>
+    <string name="collector_other_target">当前采集器属于其他目标包，请在对应页面停止。</string>
+    <string name="capture_birth">主线程创建时的记录已关联</string>
+    <string name="capture_partial">接管前覆盖不完整</string>
+    <string name="capture_report">内核丢失 %1$d；输出丢弃 %2$d；未发送字节 %3$d%4$s；未配对 %5$d；清理%6$s</string>
+    <string name="drain_incomplete">；尾部排空不完整</string>
+    <string name="cleanup_complete">完成</string>
+    <string name="cleanup_unconfirmed">未确认</string>
+    <string name="capture_status">%1$s：%2$s\n已读 %3$d/%4$d；控制端淘汰 %5$d</string>
+    <string name="capture_gap">；存在读取缺口</string>
+    <string name="trace_waiting">等待 root 授权与 syscall 正向对照</string>
+    <string name="trace_expired">采集器租约超时，未收到清理确认</string>
+    <string name="trace_start_missing">目标缺少进程创建时间，请重启目标后重新采集</string>
+    <string name="trace_ready">正向 syscall enter/exit 已确认；可触发目标操作或启动新进程</string>
+    <string name="trace_no_cleanup">Root 采集器退出且没有清理确认：%1$s</string>
+    <string name="trace_version">Root syscall 采集需要 Android 11 或更新版本。</string>
+    <string name="trace_recovered">已回收上次异常退出的 root 采集实例</string>
+    <string name="trace_missing">尚未创建 root 采集会话</string>
+    <string name="trace_changed">采集会话已更换</string>
+
+    <!-- Controller feedback -->
+    <string name="process_gone">目标实例已退出或更换，请刷新目标。</string>
+    <string name="process_unknown">框架中没有该目标实例。</string>
+    <string name="reload_pending">正在请求框架热重载；成功后请刷新目标并接管脚本。</string>
+    <string name="reload_busy">已有过多待确认的热重载请求。</string>
+    <string name="reload_refused">旧模块拒绝重载：脚本需同意并完成清理；已使用 native 或 DexKit 的进程需要重启。</string>
+    <string name="reload_unknown">没有该热重载请求。</string>
+    <string name="isolated_enabled">已允许后续隔离子进程注入；请重新启动目标。</string>
+    <string name="isolated_disabled">已关闭后续隔离子进程注入；已有脚本请使用停用操作。</string>
+    <string name="exit_forbidden">只能结束已注入的应用进程。</string>
+    <string name="scope_revoked">目标已不在作用域内。</string>
+    <string name="target_missing">框架未报告该实例的有效注入连接。</string>
+    <string name="target_disconnected">目标实例已断开，请刷新目标。</string>
+    <string name="connection_replaced">所选连接已更换；未向新实例发送请求。</string>
+    <string name="exit_busy">有过多待确认的进程退出请求。</string>
+    <string name="connection_retired">连接已退役；未向新实例发送请求。</string>
+    <string name="exit_queue_full">待确认目标请求过多，尚未发送退出命令。</string>
+    <string name="exit_send_failed">退出命令发送失败；尚未确认原进程死亡。</string>
+    <string name="exit_record_missing">没有该实例的退出记录；控制端重启后需重新检查目标。</string>
+    <string name="exit_confirmed">已确认所选进程退出。重新打开目标后加载启动配置；系统也可能自动拉起新进程。</string>
+    <string name="exit_expired">尚未确认原进程死亡；排队请求已超过有效期。请查询退出结果或刷新目标。</string>
+    <string name="exit_pending">退出请求已发送，等待原进程死亡；当前尚不能确认完成。</string>
+    <string name="select_online_target">发布并结束进程需要选择在线目标。</string>
+    <string name="startup_process_mismatch">启动配置必须匹配所选进程。</string>
+    <string name="published_exit_unconfirmed">配置已发布，但退出结果未确认：%1$s</string>
+    <string name="save_upload_failed">无法保存上传产物</string>
+    <string name="startup_await_launch">配置已发布，等待目标下一次启动；当前进程未因此重新执行脚本。</string>
+    <string name="startup_disabled">未来启动已停用，没有待确认的在线停止请求。</string>
+    <string name="startup_stopping">未来启动已停用，正在停止 %1$d 个目标实例；控制端重启或冻结目标恢复后自动继续，资源是否排空请查询会话状态。</string>
+</resources>

@@ -1,0 +1,490 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Common actions and main navigation -->
+    <string name="app_name">MeowScope</string>
+    <string name="tab_home">Home</string>
+    <string name="tab_configuration">Configuration</string>
+    <string name="tab_settings">Settings</string>
+    <string name="nav_expand">Expand navigation</string>
+    <string name="nav_collapse">Collapse navigation</string>
+    <string name="back">Back</string>
+    <string name="cancel">Cancel</string>
+    <string name="refresh">Refresh</string>
+    <string name="delete">Delete</string>
+    <string name="yes">Yes</string>
+    <string name="no">No</string>
+
+    <!-- Home and configuration -->
+    <string name="workspace">Workspace</string>
+    <string name="new_script">New script</string>
+    <string name="script_languages">Java, Kotlin, C or C++</string>
+    <string name="library">Script library</string>
+    <plurals name="script_count">
+        <item quantity="one">%1$d script</item>
+        <item quantity="other">%1$d scripts</item>
+    </plurals>
+    <string name="recent_documents">Recently edited</string>
+    <string name="device_info">Device</string>
+    <string name="projects">Local projects</string>
+    <string name="native_modules">C/C++ native modules</string>
+    <string name="native_modules_summary">C17 · C++17 · Prebuilt .so files</string>
+    <string name="runtime">Runtime</string>
+    <string name="connections">Connection and scope</string>
+    <string name="connections_summary">Check the framework and manage apps and target processes</string>
+    <string name="import_deploy">Import and deploy</string>
+    <string name="import_deploy_summary">Open .dexs bundles and manage startup profiles</string>
+    <string name="framework_checking">Checking the framework…</string>
+    <string name="framework_connected">Framework connected</string>
+    <string name="framework_disconnected">Framework disconnected</string>
+    <string name="framework_hint">Tap to check the connection and scope</string>
+    <plurals name="scoped_app_count">
+        <item quantity="one">%1$d app in scope</item>
+        <item quantity="other">%1$d apps in scope</item>
+    </plurals>
+
+    <!-- Settings and about -->
+    <string name="services">Services</string>
+    <string name="mcp_title">HTTP MCP</string>
+    <string name="mcp_summary">Manage the listening address, port and access token</string>
+    <string name="application">App</string>
+    <string name="about_app">About MeowScope</string>
+    <string name="appearance">Appearance</string>
+    <string name="theme">Theme</string>
+    <string-array name="theme_options">
+        <item>System</item>
+        <item>Light</item>
+        <item>Dark</item>
+        <item>Dynamic · System</item>
+        <item>Dynamic · Light</item>
+        <item>Dynamic · Dark</item>
+    </string-array>
+    <string name="blur">Glass blur</string>
+    <string name="blur_summary">Blur the background behind navigation bars, top bars and dialogs</string>
+    <string name="blur_unsupported">Requires Android 13 or later</string>
+    <string name="smooth_corners">Smooth corners</string>
+    <string name="about">About</string>
+    <string name="architectures">CPU architectures</string>
+    <string name="components">App components</string>
+    <string name="compilers">Compilers</string>
+    <string name="user_interface">User interface</string>
+
+    <!-- Script library -->
+    <string name="library_read_failed">Could not read the script library. %1$s</string>
+    <string name="existing_libraries">Existing libraries</string>
+    <string name="prebuilt_dartplant">Prebuilt .so / DartPlant</string>
+    <string name="prebuilt_summary">Add to a loader script or import a complete bundle</string>
+    <string name="my_modules">My modules · %1$d</string>
+    <string name="my_scripts">My scripts · %1$d</string>
+    <string name="no_modules">No native modules yet</string>
+    <string name="no_scripts">No scripts yet</string>
+    <string name="prebuilt_libraries">Prebuilt libraries</string>
+    <string name="deploy_with_script">Deploy native modules with a script</string>
+    <string name="add_attachment">Attach a .so file</string>
+    <string name="add_attachment_summary">Add a native library in the Java or Kotlin editor, select an LSP native entry, then save and compile. DartPlant uses its own LSP adapter and JNI declarations.</string>
+    <string name="new_kotlin_loader">New Kotlin loader script</string>
+    <string name="import_dexs">Import .dexs</string>
+    <string name="import_dexs_summary">Use a bundle containing scripts and native libraries</string>
+    <string name="native_update_hint">To update a native library, publish the startup profile and end the target process. The update loads on the next launch.</string>
+    <string name="deployment_history">Deployment history</string>
+    <string name="deleted_deployments">Deployments with deleted sources</string>
+    <string name="no_deployments">No deployments yet</string>
+    <string name="deleted_deployment_summary">Manage deployment · Local source deleted</string>
+    <string name="deployment_history_hint">You can check or stop deployed scripts and disable startup profiles. A saved record does not tell you whether the script is still running.</string>
+    <string name="native_toolchain">Native modules · Clang 21</string>
+    <string name="script_platform">Scripts · Android API 35</string>
+    <string name="create_module">New %1$s module</string>
+    <string name="create_script">New %1$s script</string>
+    <string name="history">History</string>
+    <string name="compiled">Compiled</string>
+    <string name="not_compiled">Not compiled</string>
+    <string name="delete_script_named">Delete script “%1$s”</string>
+    <string name="delete_script_title">Delete script?</string>
+    <string name="delete_script_message">Delete the local source, build output and native attachments for “%1$s”? This cannot be undone.</string>
+    <string name="delete_cancels_compile">This will also cancel compilation in progress.</string>
+    <string name="delete_keeps_deployment">Deleting local files leaves deployed scripts and startup profiles active. You can still manage them under “Deployments with deleted sources”.</string>
+    <string name="delete_local_files">Delete local files</string>
+    <string name="script_deleted">Deleted “%1$s”</string>
+    <string name="delete_failed">Could not delete the script. %1$s</string>
+    <string name="manage_deployments">Manage deployments</string>
+
+    <!-- Editor -->
+    <string name="script_editor">Script editor</string>
+    <string name="native_editor_title">%1$s native module</string>
+    <string name="script_editor_title">%1$s script</string>
+    <string name="save_source">Save source</string>
+    <string name="script_name">Script name</string>
+    <string name="generated_entry">Loader entry (generated)</string>
+    <string name="entry_class">Fully qualified entry class</string>
+    <string name="native_source_hint">Use a single C17 or C++17 file with standard NDK headers and lsp_native_api.h. Export native_init to package the .so for this device’s ABI automatically.</string>
+    <string name="source_language">%1$s source</string>
+    <string name="unsaved_changes">You have unsaved changes.</string>
+    <string name="source_compiled">This source has been compiled.</string>
+    <string name="source_saved">Source saved. No matching build yet.</string>
+    <string name="cancel_compile">Cancel compilation</string>
+    <string name="save_compile">Save and compile</string>
+    <string name="build_deploy">Build and deploy</string>
+    <string name="attachments">Native attachments</string>
+    <plurals name="attachment_count">
+        <item quantity="one">%1$d file · .so / DartPlant</item>
+        <item quantity="other">%1$d files · .so / DartPlant</item>
+    </plurals>
+    <string name="select_deploy_stop">Select a target, deploy or stop</string>
+    <string name="document">Document</string>
+    <string name="reload_saved_source">Reload saved source</string>
+    <string name="delete_script">Delete script</string>
+    <string name="unsaved_source">Unsaved source</string>
+    <string name="save_before_leaving">Save your changes before going back?</string>
+    <string name="save_and_return">Save and go back</string>
+    <string name="keep_editing">Keep editing</string>
+    <string name="discard_changes">Discard changes</string>
+    <string name="reload_source_title">Reload source?</string>
+    <string name="reload_source_prompt">Discard your unsaved changes and reload the latest source from the script library?</string>
+    <string name="reload_source">Reload</string>
+    <string name="diagnostics">Compiler diagnostics</string>
+    <string name="diagnostics_unreadable">Could not read diagnostics</string>
+    <string name="recompile">Compile again.</string>
+
+    <!-- Native attachments -->
+    <string name="prebuilt_files">Prebuilt libraries</string>
+    <string name="add_so">Add a .so file</string>
+    <string name="add_so_summary">Supports arm64-v8a and x86_64. Files replace libraries with the same name and ABI. Compilation bundles them with the script. Requires Android 10 and LSP Native API v2.</string>
+    <string name="cancel_native_import">Cancel library import</string>
+    <string name="add_library">Add native library (.so)</string>
+    <plurals name="library_details">
+        <item quantity="one">%1$s · %2$s · %3$d byte</item>
+        <item quantity="other">%1$s · %2$s · %3$d bytes</item>
+    </plurals>
+    <string name="native_entry">LSP native entry · %1$s</string>
+    <string name="copy_loader">Copy loader code · %1$s</string>
+    <string name="remove_library">Remove %1$s (%2$s)</string>
+    <string name="prebuilt_help">Using prebuilt libraries and DartPlant</string>
+    <string name="entry_from_source">Source compiles into the entry library</string>
+    <string name="entry_from_source_detail">Add dependencies here and copy the dlopen code.</string>
+    <string name="choose_entry">Choose an entry library</string>
+    <string name="choose_entry_detail">Select the main library that exports native_init. Leave dependencies unchecked. DartPlant requires a matching LSP adapter and JNI declarations.</string>
+    <string name="use_loader">Use the loader code</string>
+    <string name="use_loader_detail">Load the library in the script entry class, then save and compile. Choose the next launch for early loading. Stopping a script leaves its native libraries loaded.</string>
+
+    <!-- Files and editing -->
+    <string name="open_script_failed">Could not open the script. %1$s</string>
+    <string name="save_failed">Could not save changes. %1$s</string>
+    <string name="read_failed">Could not read the file. %1$s</string>
+    <string name="picker_unavailable">Enable the system file picker and try again.</string>
+    <string name="native_import_canceling">Canceling library import…</string>
+    <string name="entry_saved">Entry settings saved. Compile again.</string>
+    <string name="entry_update_failed">Could not update entry settings. %1$s</string>
+    <string name="generate_loader_failed">Could not generate loader code. %1$s</string>
+    <string name="native_loader_copied">Loader code copied. Use the library’s native interface and manage the handle.</string>
+    <string name="script_loader_copied">Loader code copied. Paste it into the script entry class and make sure the JNI declarations match the library.</string>
+    <string name="library_removed">Library removed. Compile again.</string>
+    <string name="remove_failed">Could not remove the library. %1$s</string>
+    <string name="select_so">Choose a .so file with the system file picker.</string>
+    <string name="checking_library">Reading and verifying the library…</string>
+    <string name="provider_busy">The previous document provider is still busy. Try again later or restart MeowScope.</string>
+    <string name="file_unreadable">Could not read the selected file</string>
+    <string name="library_added">Added %1$s. Confirm the entry library and compile again.</string>
+    <string name="native_import_canceled">Library import canceled.</string>
+    <string name="native_import_failed">Could not import the library. %1$s</string>
+    <string name="compile_status_failed">Could not read compilation status. %1$s</string>
+
+    <!-- Library storage -->
+    <string name="script_template_comment">Register hooks with %1$s or %2$s.</string>
+    <string name="invalid_library_record">Invalid native library record</string>
+    <string name="too_many_libraries">Too many native libraries</string>
+    <string name="duplicate_library">Duplicate native library</string>
+    <string name="entry_mismatch">Libraries with the same name must use the same entry settings</string>
+    <string name="libraries_too_large">Native libraries exceed 8 MiB in total</string>
+    <string name="revision_conflict">The script has changed. Reload it before continuing.</string>
+    <string name="invalid_script_id">Invalid script ID</string>
+    <string name="save_record_failed">Could not save the deployment record</string>
+    <string name="script_id_mismatch">Script ID mismatch</string>
+    <string name="script_language_mismatch">Another language already uses this script ID</string>
+    <string name="library_full">The library can hold up to 32 scripts</string>
+    <string name="default_module_name">New %1$s module</string>
+    <string name="default_script_name">New script</string>
+    <string name="invalid_script_name">Enter a name of 1 to 80 characters</string>
+    <string name="library_too_large">Native library exceeds 8 MiB</string>
+    <string name="reserved_library_name">This name is reserved for the current C/C++ build</string>
+    <string name="library_check_failed">Library verification failed for %1$s</string>
+    <string name="compile_type_mismatch">Unexpected build output type</string>
+    <string name="compile_first">Compile the current source in the editor first</string>
+    <string name="artifact_check_failed">Build verification failed. Compile again</string>
+    <string name="invalid_artifact_record">Invalid build record</string>
+    <string name="file_too_large">File exceeds the size limit</string>
+
+    <!-- Compilation -->
+    <string name="job_not_found">Compilation job not found or expired</string>
+    <string name="compile_canceling">Canceling. Waiting for the compiler to exit…</string>
+    <string name="compile_saving">Saving build output…</string>
+    <string name="compiling_native">Compiling %1$s into a native module on this device…</string>
+    <string name="compiling_dex">Compiling %1$s to DEX on this device…</string>
+    <string name="compiler_busy">A compilation is in progress. Wait for it to finish or cancel it first</string>
+    <string name="delete_after_publish">Wait for the build output to finish saving before deleting.</string>
+    <string name="compile_aborted">Compilation ended unexpectedly. No new build was published.</string>
+    <string name="compile_superseded">The source or native libraries changed. This build did not replace the current script. Compile again.</string>
+    <string name="compile_success">Compilation succeeded. Select a target to deploy.</string>
+    <string name="compile_failure">Compilation failed. Check the diagnostics. Existing scripts continue running on the target.</string>
+    <string name="compile_timeout">Compilation timed out. No new build was published.</string>
+    <string name="compile_canceled">Compilation canceled. No new build was published.</string>
+    <string name="compile_incomplete">Compilation could not finish. %1$s %2$s</string>
+    <string name="compiler_connection_timeout">Connection to the compiler process timed out</string>
+    <string name="compiler_exited">The compiler process exited unexpectedly. Try compiling again</string>
+    <string name="compiler_not_ready">The previous compiler process has not recovered. Try compiling again</string>
+    <string name="compiler_start_failed">Could not start the compiler process</string>
+    <string name="native_android_version">Native compilation requires Android 10 or later</string>
+    <string name="dependency_check_failed">Compiler dependency verification failed</string>
+    <string name="dependency_read_only_failed">Could not make a compiler dependency read-only</string>
+
+    <!-- MCP settings and notification -->
+    <string name="mcp_off">Off</string>
+    <string name="mcp_starting">Starting…</string>
+    <string name="mcp_running">Running</string>
+    <string name="mcp_stopping">Closing connections…</string>
+    <string name="mcp_failed">Service failed. %1$s</string>
+    <string name="service_status">Service status</string>
+    <string name="mcp_local_address">Local endpoint</string>
+    <string name="port">Port</string>
+    <string name="mcp_start">Start MCP</string>
+    <string name="mcp_stop">Stop MCP</string>
+    <string name="connection_settings">Connection settings</string>
+    <string name="copy_mcp_config">Copy MCP configuration</string>
+    <string name="copy_token">Copy access token</string>
+    <string name="mcp_notice">Listens on 0.0.0.0. To connect from another device, replace 127.0.0.1 in the configuration with the phone’s IP address. The included token expires when the service stops. Restarting generates a new token.</string>
+    <string name="mcp_features">Available features</string>
+    <string name="mcp_workspace">Script workspace</string>
+    <string name="mcp_workspace_summary">Edit scripts, compile source and read diagnostics over HTTP MCP</string>
+    <string name="mcp_targets">Target management</string>
+    <string name="mcp_targets_summary">Manage targets, scripts and observations with existing LSP scope and permissions</string>
+    <string name="invalid_port">Enter a port from 1024 to 65535</string>
+    <string name="token_copied">Access token copied</string>
+    <string name="config_copied">Connection settings copied</string>
+    <string name="copy_failed">Could not copy. %1$s</string>
+    <string name="mcp_channel">MCP service</string>
+    <string name="mcp_notification_title">MeowScope MCP is running</string>
+    <string name="mcp_notification_text">Clients can edit and compile scripts. Tap to manage connections.</string>
+    <string name="stop">Stop</string>
+
+    <!-- Connection and deployment pages -->
+    <string name="app_scope">App scope</string>
+    <string name="deployment">Script deployment</string>
+    <string name="sessions">Sessions</string>
+    <string name="startup">Startup profiles</string>
+    <string name="inspection">Logs and observations</string>
+    <string name="java_reload">Java framework reload</string>
+    <string name="deployment_management">Deployment management</string>
+    <string name="manage">Manage</string>
+    <string name="script_file">Script file</string>
+    <string name="choose_bundle">Choose a precompiled .dexs file</string>
+    <string name="cancel_import">Cancel file import</string>
+    <string name="load_mode">Loading</string>
+    <string name="deployment_time">When to apply</string>
+    <string-array name="deployment_modes">
+        <item>Immediately</item>
+        <item>On next launch</item>
+        <item>Publish and end process (load on next launch)</item>
+    </string-array>
+    <string name="startup_stage">Startup stage</string>
+    <string-array name="startup_stages">
+        <item>Before Application (default)</item>
+        <item>Before Factory (advanced, API 29+)</item>
+    </string-array>
+    <string name="native_restart_hint">After updating native libraries, end the process and reopen the target. Stopping a script leaves its native libraries loaded.</string>
+    <string name="view">View</string>
+    <string name="open_logs">Open target logs</string>
+    <string name="open_timeline">Script observation timeline</string>
+    <string name="actions">Actions</string>
+    <string name="script_id">Script ID</string>
+    <string name="startup_process">Startup process name</string>
+    <string name="startup_process_hint">Leave blank to use the package name or enter * for all processes.</string>
+    <string name="target_package">Target package name</string>
+    <string name="connection">Connection</string>
+    <string name="no_ready_targets">No targets ready</string>
+    <string name="refresh_targets_hint">Refresh to check the framework connection and target processes</string>
+    <string name="target_process">Target process</string>
+    <string name="processing">Working…</string>
+    <string name="source_artifact">Script source · %1$s\nNative libraries · %2$d\nDeployment verifies the source, library settings and build output.</string>
+    <string name="deployment_record">Deployment record · %1$s\nLocal source deleted. You can still check or stop sessions and disable startup profiles. New deployments are unavailable here.</string>
+    <string name="no_bundle_selected">No external .dexs file selected</string>
+    <string name="selected_script">Selected script · %1$s</string>
+    <string name="import_cancel_requested">Cancellation requested. No script was deployed. Background reads may still be finishing if the provider is unresponsive.</string>
+    <string name="import_saving">File read. Saving the selection. No script was deployed.</string>
+    <string name="select_session_first">Deploy a script or take over an existing script on the target first.</string>
+    <string name="select_target_first">Refresh and select a ready target first</string>
+    <string name="selected_bundle">Selected .dexs file</string>
+    <string name="refresh_targets">Refresh connection and targets</string>
+    <string name="connection_details">LSP API %1$d\nAuthorized apps · %2$s\nReady targets · %3$d</string>
+    <string name="request_scope">Request target scope</string>
+    <string name="scope_pending">Confirm the pending request in the LSP notification. Restart any target that has not loaded the module after approval.</string>
+    <string name="remove_scope">Remove target from scope</string>
+    <string name="enable_isolated">Allow isolated child process debugging</string>
+    <string name="disable_isolated">Disable injection for future isolated child processes</string>
+    <string name="root_trace">Root syscall monitor</string>
+    <string name="trace_opened">Opened syscall capture setup.</string>
+    <string name="deploy_selected">Deploy selected script</string>
+    <string name="previous_unconfirmed">The previous action is unconfirmed. Check the current script status first.</string>
+    <string name="choose_bundle_first">Choose a precompiled .dexs script first.</string>
+    <string name="deploy_example">Deploy built-in test script</string>
+    <string name="example_target_only">The built-in example only supports the MeowScope test target. Choose a matching .dexs script for other targets.</string>
+    <string name="stop_script">Stop this script</string>
+    <string name="stop_session">Stop this session and keep the startup profile</string>
+    <string name="end_process">End selected process and keep the startup profile</string>
+    <string name="check_exit">Check last process exit</string>
+    <string name="exit_not_requested">No process exit requested yet.</string>
+    <string name="check_startup">Check startup profiles</string>
+    <string name="startup_unconfirmed">The last profile change is unconfirmed. Publish it again or disable it.</string>
+    <string name="startup_scheduled">Scheduled · %1$s / %2$s, version %3$d, profile %4$d, %5$s</string>
+    <string name="startup_missing">This script has no startup profile.</string>
+    <string name="startup_session_hint">Startup profiles and current sessions are confirmed separately. Take over the script to check the live version.</string>
+    <string name="pending_stop_count">Target instances awaiting stop confirmation · %1$d</string>
+    <string name="disable_startup">Disable startup profile and stop script</string>
+    <string name="take_over">Take over an existing script</string>
+    <string name="check_script">Check script status</string>
+    <string name="no_current_script">No script for this deployment</string>
+    <string name="stop_waiting">Stop waiting and leave the script running</string>
+    <string name="no_pending_request">No unconfirmed requests.</string>
+    <string name="waiting_cleared">Stopped waiting locally. The request outcome is still unknown. No scripts were stopped. Check the target status before continuing.</string>
+    <string name="native_capabilities">View native capabilities</string>
+    <string name="native_info">LSP Native API · %1$s\nNative modules use the LSP C/C++ interface. Restart the target after replacing a native library.</string>
+    <string name="native_lazy">Loaded on demand, awaiting initialization</string>
+    <string name="read_target_logs">Read target logs</string>
+    <string name="no_logs">No logs yet</string>
+    <string name="reload_all">Reload Java framework for all scripts on this target</string>
+    <string name="check_reload">Check framework reload</string>
+    <string name="reload_not_requested">No reload requested on this page yet.</string>
+    <string name="refresh_takeover">Refresh the targets and take over the script again.</string>
+    <string name="stop_session_only">Stopping only the current session. Existing startup profiles remain active.</string>
+    <string name="stop_unconfirmed">The stop request is unconfirmed. Check script status first.</string>
+    <string name="session_id_pending">Check deployment status first. The session ID is still pending, so stopping now could affect the previous session.</string>
+    <string name="previous_action_pending">Check script status first. The previous action is unconfirmed and may already have run or still be running.</string>
+    <string name="generation_limit">Script version limit reached. Restart the target</string>
+    <string name="save_version_failed">Could not save the script version</string>
+    <string name="startup_updated">Next launch updated to version %1$d.\nCurrent instance\n</string>
+    <string name="enter_package_or_target">Enter a target package name or select a connected target</string>
+    <string name="no_active_startup">No active startup profiles.</string>
+    <string name="save_request_failed">Could not save the request ID. No deployment command was sent</string>
+    <string name="pending_session_mismatch">The target returned a different pending session ID</string>
+    <string name="save_pending_session_failed">Could not save the pending session ID</string>
+    <string name="save_request_state_failed">Could not save the local request status. Check again</string>
+    <string name="select_script_file">Choose a script file with the system file picker.</string>
+    <string name="import_finishing">The last import is still finishing. Try again later. No deployment command was sent.</string>
+    <string name="uploading_script">Uploading the selected script. Deployment has not started…</string>
+    <string name="provider_busy_no_deploy">The previous document provider is still busy. Try again later or restart MeowScope. No script was deployed.</string>
+    <string name="select_dexs">Choose a .dexs script bundle</string>
+    <string name="filename_too_long">File name too long</string>
+    <plurals name="bundle_selected">
+        <item quantity="one">Selected %1$s (%2$d byte). Choose a target and script ID, then tap Deploy.</item>
+        <item quantity="other">Selected %1$s (%2$d bytes). Choose a target and script ID, then tap Deploy.</item>
+    </plurals>
+    <string name="import_canceled">File import canceled. No script was deployed.</string>
+    <string name="import_failed">Could not finish importing. %1$s</string>
+    <string name="session_mismatch">The target returned a different session ID</string>
+    <string name="save_session_failed">Session updated but could not be saved. Check its status again after reopening</string>
+    <string name="startup_published">Published startup profile %2$d (script version %1$d).</string>
+    <string name="process_exited">Selected process exited (PID %1$d).\nReopen the target to load the startup profile. Android may also restart it automatically. Manage other processes separately.</string>
+    <string name="startup_armed">Scheduled for next launch (script version %1$d, profile %2$d).\nEnd the selected process, reopen the target, refresh the connection and take over the script.</string>
+    <string name="scope_granted">Scope granted. Restart targets that have not loaded the module, then refresh.</string>
+    <string name="scope_denied">Scope request denied.</string>
+    <string name="action_done">Action completed.</string>
+    <string name="script_state">Script status · %1$s</string>
+    <string name="script_state_detail">%1$s, version %2$d\nCurrent version cleaned up · %3$s\nOlder versions awaiting cleanup · %4$d</string>
+    <string name="script_failures">Runtime errors · %1$d\nLast stage · %2$s\n%3$s</string>
+    <string name="waiting_for_target">Waiting for the target process. It may be frozen in the background. Execution is unconfirmed. Check again when it resumes.</string>
+    <string name="revocation_pending">Scope removed. Waiting for the target to confirm it stopped. Resource cleanup is still unconfirmed.</string>
+    <string name="target_busy">The target is still processing the request. Refresh to check completion.</string>
+    <string name="action_incomplete">Action incomplete (%1$s)\n%2$s</string>
+    <string name="save_exit_failed">Could not save the process exit request ID.</string>
+
+    <!-- Logs and timelines -->
+    <string name="read_export">Read and export</string>
+    <string name="read_next">Read next page / Refresh</string>
+    <string name="export_events">Export loaded events</string>
+    <string name="no_events">No events loaded yet.</string>
+    <string name="target_logs">Target logs</string>
+    <string name="logs_open_hint">Open logs from the target controls.</string>
+    <string name="logs_read_failed">Could not read logs (%1$s)\n%2$s\nThe cursor has not moved. Try again later.</string>
+    <string name="logs_gap">[The target buffer dropped some earlier logs]</string>
+    <string name="logs_limit">[This page keeps the last 48K characters]</string>
+    <string name="logs_progress">Read through %1$d · Target retains %2$d–%3$d</string>
+    <string name="timeline">Script timeline</string>
+    <string name="timeline_open_hint">Take over a session from the script controls first.</string>
+    <string name="timeline_limit">Read up to 16 events at a time. This page keeps the last 512 loaded events.</string>
+    <string name="read_events_first">No events have been read.</string>
+    <string name="save_picker_unavailable">The system file save dialog is unavailable.</string>
+    <string name="events_read_failed">Could not read events (%1$s). The cursor has not moved. Try again later.</string>
+    <string name="events_gap">[The buffer dropped some earlier events]</string>
+    <string name="event_window">Window %1$d</string>
+    <string name="events_limit">[Showing the last 48K characters]</string>
+    <string name="events_progress">Read through %1$d / %2$d. Dropped %3$d. Observation errors · %4$d. Only loaded events will be exported (%5$d).</string>
+    <string name="events_invalid">Could not verify event data. Read it again.</string>
+    <string name="nothing_to_export">No events to export. Read them again.</string>
+    <string name="export_writing">Writing loaded events…</string>
+    <string name="export_busy">The previous export is still in progress. Try again later.</string>
+    <plurals name="events_exported">
+        <item quantity="one">Exported %1$d loaded event.</item>
+        <item quantity="other">Exported %1$d loaded events.</item>
+    </plurals>
+    <string name="export_incomplete">Export incomplete. %1$s</string>
+    <string name="export_failed">Export failed. %1$s</string>
+
+    <!-- Trace status -->
+    <string name="syscall_numbers">Syscall numbers, separated by commas</string>
+    <string name="capture">Capture</string>
+    <string name="prepare_capture">Prepare capture (request root)</string>
+    <string name="capture_refresh">Refresh status / Read next page</string>
+    <string name="capture_stop">Stop and clean up the collector</string>
+    <string name="capture_hint">Each capture lasts up to 60 seconds. Wait for READY before triggering an action or starting a process. Capture continues after leaving this page until the lease expires.</string>
+    <string name="window_marker">Window marker</string>
+    <string name="mark_export">Mark and export</string>
+    <string name="record_marker">Record window marker</string>
+    <string name="select_package_first">Select a target package first.</string>
+    <string name="syscall_defaults">Default syscalls are clock_gettime, kill and getpid. User-space vDSO calls produce no kernel events.</string>
+    <string name="invalid_capture_response">Could not verify the capture response. %1$s</string>
+    <string name="collector_other_target">The collector belongs to another target. Stop it on that target’s page.</string>
+    <string name="capture_birth">Main thread creation record linked</string>
+    <string name="capture_partial">Incomplete coverage before takeover</string>
+    <string name="capture_report">Kernel losses · %1$d\nDropped output · %2$d\nUnsent bytes · %3$d%4$s\nUnmatched · %5$d\nCleanup · %6$s</string>
+    <string name="drain_incomplete">\nSome output remains undrained</string>
+    <string name="cleanup_complete">Complete</string>
+    <string name="cleanup_unconfirmed">Unconfirmed</string>
+    <string name="capture_status">%1$s · %2$s\nRead %3$d/%4$d. Dropped by controller · %5$d</string>
+    <string name="capture_gap">\nGap in captured events</string>
+    <string name="trace_waiting">Waiting for root approval and syscall verification</string>
+    <string name="trace_expired">Collector lease expired without cleanup confirmation</string>
+    <string name="trace_start_missing">Process start time unavailable. Restart the target and capture again</string>
+    <string name="trace_ready">Syscall entry and exit verified. You can trigger a target action or start a new process</string>
+    <string name="trace_no_cleanup">Root collector exited without confirming cleanup. %1$s</string>
+    <string name="trace_version">Root syscall capture requires Android 11 or later.</string>
+    <string name="trace_recovered">Cleaned up the previous root collector after an unexpected exit</string>
+    <string name="trace_missing">No root capture session yet</string>
+    <string name="trace_changed">Capture session changed</string>
+
+    <!-- Controller feedback -->
+    <string name="process_gone">Target instance exited or changed. Refresh the targets.</string>
+    <string name="process_unknown">The framework has no such target instance.</string>
+    <string name="reload_pending">Requesting a framework reload. Once it succeeds, refresh the targets and take over the script.</string>
+    <string name="reload_busy">Too many pending reload requests.</string>
+    <string name="reload_refused">The old module declined the reload. Scripts must agree and finish cleanup. Restart processes that used native code or DexKit.</string>
+    <string name="reload_unknown">Reload request not found.</string>
+    <string name="isolated_enabled">Injection enabled for future isolated child processes. Restart the target.</string>
+    <string name="isolated_disabled">Injection disabled for future isolated child processes. Disable existing scripts separately.</string>
+    <string name="exit_forbidden">Only app processes with the module loaded can be ended.</string>
+    <string name="scope_revoked">Target is no longer in scope.</string>
+    <string name="target_missing">The framework reports no valid module connection for this instance.</string>
+    <string name="target_disconnected">Target instance disconnected. Refresh the targets.</string>
+    <string name="connection_replaced">The selected connection changed. No request was sent to the new instance.</string>
+    <string name="exit_busy">Too many pending process exit requests.</string>
+    <string name="connection_retired">Connection retired. No request was sent to the new instance.</string>
+    <string name="exit_queue_full">Too many pending target requests. No exit command was sent.</string>
+    <string name="exit_send_failed">Could not send the exit command. The original process exit is unconfirmed.</string>
+    <string name="exit_record_missing">No exit record for this instance. Check the target again after restarting MeowScope.</string>
+    <string name="exit_confirmed">Selected process exited. Reopen the target to load the startup profile. Android may start a new process automatically.</string>
+    <string name="exit_expired">The queued request expired. The original process exit is unconfirmed. Check the exit result or refresh the targets.</string>
+    <string name="exit_pending">Exit request sent. Waiting for the original process to exit.</string>
+    <string name="select_online_target">Select a connected target to publish and end the process.</string>
+    <string name="startup_process_mismatch">The startup profile must match the selected process.</string>
+    <string name="published_exit_unconfirmed">Profile published. Process exit unconfirmed. %1$s</string>
+    <string name="save_upload_failed">Could not save the uploaded artifact</string>
+    <string name="startup_await_launch">Profile published for the next launch. The current process did not run the script again.</string>
+    <string name="startup_disabled">Future startup disabled. No pending stop requests for connected targets.</string>
+    <string name="startup_stopping">Future startup disabled. Target instances stopping · %1$d. This resumes automatically when MeowScope restarts or a frozen target resumes. Check session status for resource cleanup.</string>
+</resources>

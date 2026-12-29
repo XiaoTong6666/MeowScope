@@ -1,0 +1,5 @@
+<resources>
+    <color name="launcher_background">#3482FF</color>
+    <style name="Theme.MeowScope" parent="Theme.MeowScope.Base">
+    </style>
+</resources>

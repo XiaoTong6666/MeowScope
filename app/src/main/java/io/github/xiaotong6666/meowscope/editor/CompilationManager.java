@@ -2,6 +2,7 @@ package io.github.xiaotong6666.meowscope.editor;
 
 import android.content.*;
 import android.os.*;
+import io.github.xiaotong6666.meowscope.R;
 import io.github.xiaotong6666.meowscope.compiler.ScriptCompiler;
 import java.io.*;
 import java.util.*;
@@ -31,8 +32,8 @@ public final class CompilationManager {
             boolean complete) {}
 
     public static final class JobNotFoundException extends NoSuchElementException {
-        public JobNotFoundException() {
-            super("编译任务不存在或记录已过期");
+        private JobNotFoundException(Context context) {
+            super(context.getString(R.string.job_not_found));
         }
     }
 
@@ -98,11 +99,14 @@ public final class CompilationManager {
     public synchronized String message(String document) {
         if (owns(document))
             return active.canceled()
-                    ? "取消中，等待编译器结束…"
+                    ? context.getString(R.string.compile_canceling)
                     : active.publishing
-                            ? "正在保存编译结果…"
-                            : "正在手机上编译 " + active.document.language.label
-                                    + (active.document.language.nativeCode() ? " → 原生模块…" : " → DEX…");
+                            ? context.getString(R.string.compile_saving)
+                            : context.getString(
+                                    active.document.language.nativeCode()
+                                            ? R.string.compiling_native
+                                            : R.string.compiling_dex,
+                                    active.document.language.label);
         return last != null && document.equals(last.documentId()) ? last.message() : "";
     }
 
@@ -114,7 +118,7 @@ public final class CompilationManager {
     }
 
     public synchronized Snapshot compile(ScriptLibrary.Document document) {
-        if (active != null) throw new IllegalStateException("已有编译任务，请等待或取消后再试");
+        if (active != null) throw new IllegalStateException(context.getString(R.string.compiler_busy));
         active = new Job(document);
         Job job = active;
         worker.execute(() -> execute(job));
@@ -139,7 +143,7 @@ public final class CompilationManager {
                     false);
         if (jobId == null) return last;
         Snapshot result = completed.get(jobId);
-        if (result == null) throw new JobNotFoundException();
+        if (result == null) throw new JobNotFoundException(context);
         return result;
     }
 
@@ -159,7 +163,8 @@ public final class CompilationManager {
         synchronized (library) {
             library.load(id).requireEditRevision(editRevision);
             // Compiler input lives in a separate workspace; cancellation fences its later publication.
-            if (owns(id) && !cancel(id)) throw new IllegalStateException("编译结果正在保存，请稍后再删除。");
+            if (owns(id) && !cancel(id))
+                throw new IllegalStateException(context.getString(R.string.delete_after_publish));
             boolean retained = library.hasDeploymentRecord(id);
             library.delete(id);
             return retained;
@@ -178,7 +183,7 @@ public final class CompilationManager {
 
     private void execute(Job job) {
         File workspace = new File(context.getCacheDir(), "compiler-jobs/" + job.workspaceId);
-        String message = "编译意外终止，未发布新产物。";
+        String message = context.getString(R.string.compile_aborted);
         State state = State.FAILED;
         try {
             ScriptCompiler.Result result = compileInProcess(job, workspace);
@@ -189,13 +194,18 @@ public final class CompilationManager {
             boolean published = ScriptLibrary.get(context).publish(job.document.id, job.document.revision, result);
             state = !published ? State.SUPERSEDED : result.success() ? State.SUCCEEDED : State.FAILED;
             message = !published
-                    ? "源码已变化或原生库已更新，本次结果未替换当前脚本，请重新编译。"
-                    : result.success() ? "编译成功，可选择目标部署。" : "编译失败，请查看诊断；目标中已有脚本继续运行。";
+                    ? context.getString(R.string.compile_superseded)
+                    : result.success()
+                            ? context.getString(R.string.compile_success)
+                            : context.getString(R.string.compile_failure);
         } catch (CancellationException canceled) {
             state = SystemClock.elapsedRealtime() >= job.deadline ? State.TIMED_OUT : State.CANCELED;
-            message = state == State.TIMED_OUT ? "编译超时，未发布新产物。" : "编译已取消，未发布新产物。";
+            message = state == State.TIMED_OUT
+                    ? context.getString(R.string.compile_timeout)
+                    : context.getString(R.string.compile_canceled);
         } catch (Exception | LinkageError failure) {
-            message = "编译未完成：" + failure.getClass().getSimpleName() + " " + String.valueOf(failure.getMessage());
+            message = context.getString(
+                    R.string.compile_incomplete, failure.getClass().getSimpleName(), failure.getMessage());
             android.util.Log.e("meowscope-compiler", "Compilation failed", failure);
         } finally {
             try {
@@ -221,7 +231,8 @@ public final class CompilationManager {
                 long connectDeadline = Math.min(job.deadline, SystemClock.elapsedRealtime() + 15000);
                 while (!connection.connected.await(100, TimeUnit.MILLISECONDS)) {
                     if (job.canceled()) throw new CancellationException();
-                    if (SystemClock.elapsedRealtime() >= connectDeadline) throw new IOException("编译进程连接超时");
+                    if (SystemClock.elapsedRealtime() >= connectDeadline)
+                        throw new IOException(context.getString(R.string.compiler_connection_timeout));
                 }
                 if (job.canceled()) throw new CancellationException();
                 ICompilerService service = connection.service;
@@ -240,7 +251,7 @@ public final class CompilationManager {
                 }
                 while (!connection.dead.await(100, TimeUnit.MILLISECONDS)) if (job.canceled()) connection.close();
                 if (job.canceled()) throw new CancellationException();
-                if (connection.response == null) throw new IOException("编译进程意外退出，可以重新编译");
+                if (connection.response == null) throw new IOException(context.getString(R.string.compiler_exited));
                 return ScriptCompiler.Result.deserialize(connection.response, workspace);
             } finally {
                 connection.close();
@@ -248,7 +259,7 @@ public final class CompilationManager {
                 if (connection.service != null) while (!connection.dead.await(100, TimeUnit.MILLISECONDS)) {}
             }
         }
-        throw new IOException("旧编译进程尚未恢复，请重新编译");
+        throw new IOException(context.getString(R.string.compiler_not_ready));
     }
 
     private final class CompilerConnection extends ICompilerReply.Stub implements ServiceConnection, AutoCloseable {
@@ -262,7 +273,7 @@ public final class CompilationManager {
             this.id = id;
             synchronized (this) {
                 bound = context.bindService(new Intent(context, CompilerService.class), this, Context.BIND_AUTO_CREATE);
-                if (!bound) throw new IOException("无法启动编译进程");
+                if (!bound) throw new IOException(context.getString(R.string.compiler_start_failed));
             }
         }
 

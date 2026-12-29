@@ -1,5 +1,7 @@
 package io.github.xiaotong6666.meowscope.compiler;
 
+import static io.github.xiaotong6666.meowscope.bundle.BuildMessages.message;
+
 import com.android.tools.r8.*;
 import com.android.tools.r8.position.TextPosition;
 import io.github.xiaotong6666.meowscope.bundle.BundleSigner;
@@ -99,22 +101,24 @@ public final class ScriptCompiler {
         }
 
         public static Result deserialize(String text, File workspace) throws Exception {
-            if (text == null || text.length() > 256 * 1024) throw new IOException("无效的编译回复");
+            if (text == null || text.length() > 256 * 1024) throw new IOException(message("compiler_reply"));
             JSONObject data = new JSONObject(text);
             if (data.has("failure")) throw new IOException(data.getString("failure"));
             boolean success = data.getBoolean("success"), canceled = data.getBoolean("canceled");
             JSONArray items = data.getJSONArray("problems");
-            if (items.length() > MAX_DIAGNOSTICS || (success && canceled)) throw new IOException("无效的编译回复");
+            if (items.length() > MAX_DIAGNOSTICS || (success && canceled))
+                throw new IOException(message("compiler_reply"));
             List<Problem> problems = new ArrayList<>();
             for (int i = 0; i < items.length(); i++) {
                 JSONObject p = items.getJSONObject(i);
                 String stage = p.getString("stage"), severity = p.getString("severity");
-                if (stage.length() > 32 || severity.length() > 32) throw new IOException("无效的编译诊断");
+                if (stage.length() > 32 || severity.length() > 32)
+                    throw new IOException(message("compiler_diagnostic"));
                 problems.add(
                         new Problem(stage, severity, p.getInt("line"), p.getInt("column"), p.getString("message")));
             }
             boolean nativeCode = data.optBoolean("native", false);
-            if (nativeCode && !success) throw new IOException("无效的原生编译回复");
+            if (nativeCode && !success) throw new IOException(message("native_reply"));
             return new Result(
                     success ? new File(workspace, "script.dexs") : null,
                     nativeCode ? new File(workspace, "module.so") : null,
@@ -141,18 +145,18 @@ public final class ScriptCompiler {
         if (entry == null
                 || entry.length() > 200
                 || !entry.matches("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)+"))
-            throw new IllegalArgumentException("入口类须为完整 Java 类名，例如 scripts.MyScript");
+            throw new IllegalArgumentException(message("entry_name"));
         if (entry.startsWith("java.")
                 || entry.startsWith("javax.")
                 || entry.startsWith("android.")
                 || entry.startsWith("kotlin.")
                 || entry.startsWith("meowscope.compiler.validation.")
                 || entry.startsWith("io.github.xiaotong6666.meowscope."))
-            throw new IllegalArgumentException("入口不能使用平台或工具保留的包名");
+            throw new IllegalArgumentException(message("reserved_package"));
         if (source == null
                 || source.trim().isEmpty()
                 || source.getBytes(StandardCharsets.UTF_8).length > MAX_SOURCE_BYTES)
-            throw new IllegalArgumentException("源码须为 1～128 KiB");
+            throw new IllegalArgumentException(message("source_limit"));
     }
 
     public Result compile(
@@ -182,9 +186,10 @@ public final class ScriptCompiler {
         Objects.requireNonNull(language);
         if (language.nativeCode()) throw new IllegalArgumentException("C/C++ requires the native compiler");
         if (language == Language.KOTLIN && (stdlibJar == null || !stdlibJar.isFile() || kotlinLoader == null))
-            throw new IOException("Kotlin 编译依赖未准备好");
+            throw new IOException(message("kotlin_dependencies"));
         validateInput(entry, source);
-        if (!androidJar.isFile() || !apiJar.isFile() || !lambdaJar.isFile()) throw new IOException("编译依赖未准备好");
+        if (!androidJar.isFile() || !apiJar.isFile() || !lambdaJar.isFile())
+            throw new IOException(message("compiler_dependencies"));
         List<Problem> problems = Collections.synchronizedList(new ArrayList<>());
         if (canceled.getAsBoolean()) return new Result(null, problems, true);
         // ECJ canonicalizes file names; Android's /data/user/0 and /data/data aliases must match diagnostics.
@@ -213,7 +218,7 @@ public final class ScriptCompiler {
         if (!success) return new Result(null, problems, false);
         // Kotlin aliases and callable objects can satisfy a source-level call without a loadable constructor.
         if (!hasEntryConstructor(classes, entry)) {
-            add(problems, new Problem(language.name(), "ERROR", -1, -1, "入口须生成同名公开类、实现 DynamicScript 并具有公开无参构造"));
+            add(problems, new Problem(language.name(), "ERROR", -1, -1, message("entry_contract")));
             return new Result(null, problems, false);
         }
         List<Path> program = programFiles(classes);
@@ -258,7 +263,7 @@ public final class ScriptCompiler {
         } catch (CompilationFailedException failure) {
             failure.printStackTrace();
             if (problems.stream().noneMatch(p -> p.severity.equals("ERROR")))
-                add(problems, new Problem("DEX", "ERROR", -1, -1, "DEX 生成失败：" + failure.getMessage()));
+                add(problems, new Problem("DEX", "ERROR", -1, -1, message("dex_failed", failure.getMessage())));
             return new Result(null, problems, canceled.getAsBoolean());
         }
         if (canceled.getAsBoolean()) return new Result(null, problems, true);
@@ -326,7 +331,7 @@ public final class ScriptCompiler {
                                             error.isError() ? "ERROR" : "WARNING",
                                             user ? error.getSourceLineNumber() : -1,
                                             column,
-                                            (user ? "" : "入口须公开、实现 DynamicScript 并具有公开无参构造：") + error.getMessage()));
+                                            user ? error.getMessage() : message("entry_error", error.getMessage())));
                         }
                     delegate.acceptResult(result);
                 };
@@ -408,10 +413,10 @@ public final class ScriptCompiler {
                             diagnostic[0],
                             user ? Integer.parseInt(diagnostic[2]) : -1,
                             user ? Integer.parseInt(diagnostic[3]) : -1,
-                            (entryError ? "入口须公开、实现 DynamicScript 并具有公开无参构造：" : "") + diagnostic[4]));
+                            entryError ? message("entry_error", diagnostic[4]) : diagnostic[4]));
         }
         if (!"OK".equals(status) && problems.stream().noneMatch(p -> p.severity.equals("ERROR")))
-            add(problems, new Problem("KOTLIN", "ERROR", -1, -1, "Kotlin 编译失败：" + status));
+            add(problems, new Problem("KOTLIN", "ERROR", -1, -1, message("kotlin_failed", status)));
         return "OK".equals(status);
     }
 
@@ -440,11 +445,11 @@ public final class ScriptCompiler {
             for (Path file : (Iterable<Path>) paths.filter(p -> p.toString().endsWith(".class"))::iterator) {
                 if (file.startsWith(classes.resolve("meowscope/compiler/validation"))) continue;
                 total += Files.size(file);
-                if (program.size() >= 1024 || total > MAX_OUTPUT_BYTES) throw new IOException("编译输出超过限制");
+                if (program.size() >= 1024 || total > MAX_OUTPUT_BYTES) throw new IOException(message("output_limit"));
                 program.add(file);
             }
         }
-        if (program.isEmpty()) throw new IOException("没有生成脚本 class");
+        if (program.isEmpty()) throw new IOException(message("missing_classes"));
         return program;
     }
 
@@ -461,14 +466,14 @@ public final class ScriptCompiler {
                                             .replace(".dex", ""))))
                     .collect(java.util.stream.Collectors.toList());
         }
-        if (files.isEmpty() || files.size() > 64) throw new IOException("无效的 DEX 数量");
+        if (files.isEmpty() || files.size() > 64) throw new IOException(message("dex_count"));
         JSONArray descriptors = new JSONArray();
         int classes = 0;
         long size = 0;
         for (Path file : files) {
             long length = Files.size(file);
             size += length;
-            if (length < 112 || size > MAX_OUTPUT_BYTES) throw new IOException("DEX 大小超过限制");
+            if (length < 112 || size > MAX_OUTPUT_BYTES) throw new IOException(message("dex_limit"));
             byte[] data = Files.readAllBytes(file);
             classes += ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).getInt(96);
             descriptors.put(new JSONObject()
@@ -498,7 +503,7 @@ public final class ScriptCompiler {
         }
         if (bundle.length() > MAX_OUTPUT_BYTES) {
             Files.deleteIfExists(bundle.toPath());
-            throw new IOException("产物超过 8 MiB");
+            throw new IOException(message("artifact_limit"));
         }
     }
 

@@ -1,5 +1,6 @@
 package io.github.xiaotong6666.meowscope.compiler;
 
+import static io.github.xiaotong6666.meowscope.bundle.BuildMessages.message;
 import static org.junit.Assert.*;
 
 import io.github.xiaotong6666.meowscope.bundle.DexsBundleReader;
@@ -103,7 +104,9 @@ public class KotlinCompilerTest {
                 object Example : DynamicScript { override fun onStart(c: ScriptContext) {} }
                 """);
         assertFalse(result.success());
-        assertTrue(result.problems.stream().anyMatch(p -> p.message.contains("公开无参构造")));
+        assertTrue(result.problems.stream()
+                .anyMatch(p -> p.message.startsWith(message("entry_error", ""))
+                        || p.message.equals(message("entry_contract"))));
     }
 
     @Test

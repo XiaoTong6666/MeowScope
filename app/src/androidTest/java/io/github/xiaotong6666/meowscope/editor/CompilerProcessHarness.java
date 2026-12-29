@@ -6,6 +6,7 @@ import android.content.Context;
 import android.os.Bundle;
 import android.os.Process;
 import android.os.SystemClock;
+import io.github.xiaotong6666.meowscope.R;
 import io.github.xiaotong6666.meowscope.bundle.BundleSigner;
 import io.github.xiaotong6666.meowscope.bundle.DexsBundleReader;
 import io.github.xiaotong6666.meowscope.compiler.NativeCompiler;
@@ -93,7 +94,7 @@ public final class CompilerProcessHarness {
         compiler.compile(document);
         idle(document.id);
         check(
-                compiler.message(document.id).contains("编译成功"),
+                compiler.message(document.id).contains(context.getString(R.string.compile_success)),
                 "Compilation did not complete: " + compiler.message(document.id));
         var current = library.load(document.id);
         check(current.compiled(), "Compilation failed: " + compiler.message(document.id) + " " + current.diagnostics);
@@ -122,7 +123,9 @@ public final class CompilerProcessHarness {
             }
             idle(document.id);
             check(!new File("/proc/" + canceledPid).exists(), "Canceled compiler still alive");
-            check(compiler.message(document.id).contains("已取消"), "Cancellation not reported");
+            check(
+                    compiler.message(document.id).contains(context.getString(R.string.compile_canceled)),
+                    "Cancellation not reported");
             check(
                     artifact.equals(library.load(document.id).artifactHash),
                     "Cancellation replaced the published artifact");
@@ -140,14 +143,18 @@ public final class CompilerProcessHarness {
             }
             idle(document.id);
             check(!new File("/proc/" + timeoutPid).exists(), "Timed-out compiler still alive");
-            check(compiler.message(document.id).contains("编译超时"), "Timeout not reported");
+            check(
+                    compiler.message(document.id).contains(context.getString(R.string.compile_timeout)),
+                    "Timeout not reported");
             check(artifact.equals(library.load(document.id).artifactHash), "Timeout replaced the published artifact");
 
             compiler.compile(document);
             int crashedPid = started();
             Process.killProcess(crashedPid);
             idle(document.id);
-            check(compiler.message(document.id).contains("意外退出"), "Compiler death not reported");
+            check(
+                    compiler.message(document.id).contains(context.getString(R.string.compiler_exited)),
+                    "Compiler death not reported");
             check(
                     artifact.equals(library.load(document.id).artifactHash),
                     "Compiler death replaced the published artifact");
@@ -269,7 +276,12 @@ public final class CompilerProcessHarness {
                     "Interrupted native compiler replaced artifact");
             check(
                     compiler.message(document.id)
-                            .contains(action.equals("cancel") ? "已取消" : action.equals("timeout") ? "编译超时" : "意外退出"),
+                            .contains(
+                                    action.equals("cancel")
+                                            ? context.getString(R.string.compile_canceled)
+                                            : action.equals("timeout")
+                                                    ? context.getString(R.string.compile_timeout)
+                                                    : context.getString(R.string.compiler_exited)),
                     "Native interruption not reported: " + compiler.message(document.id));
         }
         compiled(document);
@@ -284,7 +296,9 @@ public final class CompilerProcessHarness {
                     check(compiler.cancel(document.id), "Early cancellation rejected");
                 }
                 idle(document.id);
-                check(compiler.message(document.id).contains("已取消"), "Early cancellation not reported");
+                check(
+                        compiler.message(document.id).contains(context.getString(R.string.compile_canceled)),
+                        "Early cancellation not reported");
                 compiled(document);
             }
         } finally {

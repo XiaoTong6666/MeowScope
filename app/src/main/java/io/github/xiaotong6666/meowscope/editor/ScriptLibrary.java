@@ -3,6 +3,7 @@ package io.github.xiaotong6666.meowscope.editor;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.AtomicFile;
+import io.github.xiaotong6666.meowscope.R;
 import io.github.xiaotong6666.meowscope.bundle.BundleSigner;
 import io.github.xiaotong6666.meowscope.bundle.NativeBundleWriter;
 import io.github.xiaotong6666.meowscope.bundle.NativeLibraryFile;
@@ -17,18 +18,18 @@ import org.json.*;
 /** Controller-private source library. Metadata replacement is atomic; build publication checks the source revision. */
 public final class ScriptLibrary {
     public static final String DEFAULT_ENTRY = "scripts.Main";
-    public static final String DEFAULT_SOURCE = "package scripts;\n\n"
+    private static final String JAVA_TEMPLATE = "package scripts;\n\n"
             + "import io.github.xiaotong6666.meowscope.scriptapi.*;\n\n"
             + "public final class Main implements DynamicScript {\n"
             + "    @Override public void onStart(ScriptContext context) throws Exception {\n"
             + "        context.log(\"Hello from \" + context.target().packageName());\n"
             + "        context.onClose(() -> context.log(\"Resources closed\"));\n"
-            + "        // 使用 context.hookUnique(...) 或 context.hook(...) 注册 Hook。\n"
+            + "        // %s\n"
             + "    }\n\n"
             + "    @Override public void onStop(ScriptContext context) {\n"
             + "        context.log(\"Script stopped\");\n"
             + "    }\n}\n";
-    public static final String DEFAULT_KOTLIN_SOURCE = """
+    private static final String KOTLIN_TEMPLATE = """
             package scripts
 
             import io.github.xiaotong6666.meowscope.scriptapi.*
@@ -37,7 +38,7 @@ public final class ScriptLibrary {
                 override fun onStart(context: ScriptContext) {
                     context.log("Hello from ${context.target().packageName()}")
                     context.onClose { context.log("Resources closed") }
-                    // 使用 context.hookUnique(...) 或 context.hook(...) 注册 Hook。
+                    // %s
                 }
 
                 override fun onStop(context: ScriptContext) {
@@ -65,14 +66,14 @@ public final class ScriptLibrary {
         public final int size;
         public final boolean entry;
 
-        private NativeAttachment(JSONObject data) throws Exception {
+        private NativeAttachment(Context context, JSONObject data) throws Exception {
             abi = data.getString("abi");
             name = data.getString("name");
             NativeLibraryFile.path(abi, name);
             sha256 = data.getString("sha256");
             long length = data.getLong("size");
             if (!sha256.matches("[0-9a-f]{64}") || length < 64 || length > ScriptCompiler.MAX_OUTPUT_BYTES)
-                throw new IOException("无效的原生库记录");
+                throw new IOException(context.getString(R.string.invalid_library_record));
             size = (int) length;
             entry = data.getBoolean("entry");
         }
@@ -87,7 +88,7 @@ public final class ScriptLibrary {
         }
     }
 
-    public static final class Document {
+    public final class Document {
         public final String id, title, entry, source, revision, builtRevision, artifact, artifactHash;
         private final String editRevision;
         public final String diagnostics;
@@ -106,17 +107,21 @@ public final class ScriptLibrary {
             List<NativeAttachment> libraries = new ArrayList<>();
             JSONArray nativeFiles = data.has("nativeLibraries") ? data.getJSONArray("nativeLibraries") : null;
             if (nativeFiles != null) {
-                if (nativeFiles.length() > NativeLibraryFile.MAX_COUNT) throw new IOException("原生库数量过多");
+                if (nativeFiles.length() > NativeLibraryFile.MAX_COUNT)
+                    throw new IOException(context.getString(R.string.too_many_libraries));
                 Set<String> paths = new HashSet<>();
                 Map<String, Boolean> entries = new HashMap<>();
                 long bytes = 0;
                 for (int i = 0; i < nativeFiles.length(); i++) {
-                    NativeAttachment library = new NativeAttachment(nativeFiles.getJSONObject(i));
-                    if (!paths.add(NativeLibraryFile.path(library.abi, library.name))) throw new IOException("重复的原生库");
+                    NativeAttachment library = new NativeAttachment(context, nativeFiles.getJSONObject(i));
+                    if (!paths.add(NativeLibraryFile.path(library.abi, library.name)))
+                        throw new IOException(context.getString(R.string.duplicate_library));
                     Boolean previous = entries.putIfAbsent(library.name, library.entry);
-                    if (previous != null && previous != library.entry) throw new IOException("同名库的入口配置须一致");
+                    if (previous != null && previous != library.entry)
+                        throw new IOException(context.getString(R.string.entry_mismatch));
                     bytes += library.size;
-                    if (bytes > ScriptCompiler.MAX_OUTPUT_BYTES) throw new IOException("原生库总大小超过 8 MiB");
+                    if (bytes > ScriptCompiler.MAX_OUTPUT_BYTES)
+                        throw new IOException(context.getString(R.string.libraries_too_large));
                     libraries.add(library);
                 }
             }
@@ -149,7 +154,7 @@ public final class ScriptLibrary {
         }
 
         public String scriptId() {
-            return ScriptLibrary.scriptId(id);
+            return ScriptLibrary.this.scriptId(id);
         }
 
         public boolean compiled() {
@@ -162,7 +167,7 @@ public final class ScriptLibrary {
         }
 
         public void requireEditRevision(String expected) {
-            if (!editRevision().equals(expected)) throw new RevisionConflictException();
+            if (!editRevision().equals(expected)) throw new RevisionConflictException(context);
         }
 
         public String nativeLoadingCode(String libraryName) throws Exception {
@@ -198,17 +203,17 @@ public final class ScriptLibrary {
     }
 
     public static final class RevisionConflictException extends IllegalStateException {
-        public RevisionConflictException() {
-            super("脚本已变化，请重新读取后再操作。");
+        public RevisionConflictException(Context context) {
+            super(context.getString(R.string.revision_conflict));
         }
     }
 
-    public static void validateId(String id) {
+    public void validateId(String id) {
         if (id == null || !id.matches("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"))
-            throw new IllegalArgumentException("无效的脚本身份");
+            throw new IllegalArgumentException(context.getString(R.string.invalid_script_id));
     }
 
-    public static String scriptId(String id) {
+    public String scriptId(String id) {
         validateId(id);
         return "local." + id;
     }
@@ -228,7 +233,7 @@ public final class ScriptLibrary {
         if (!context.getSharedPreferences("deleted-deployments", 0)
                 .edit()
                 .putString(id, document.title)
-                .commit()) throw new IOException("无法保存部署记录");
+                .commit()) throw new IOException(context.getString(R.string.save_record_failed));
     }
 
     public synchronized Map<String, String> deletedDeployments() {
@@ -247,9 +252,9 @@ public final class ScriptLibrary {
     public synchronized Document load(String id) throws Exception {
         AtomicFile metadata = new AtomicFile(new File(directory(id), "script.json"));
         try (InputStream input = metadata.openRead()) {
-            byte[] data = readBounded(input, 2 * 1024 * 1024);
+            byte[] data = readBounded(context, input, 2 * 1024 * 1024);
             Document result = new Document(new JSONObject(new String(data, StandardCharsets.UTF_8)));
-            if (!id.equals(result.id)) throw new IOException("脚本身份不匹配");
+            if (!id.equals(result.id)) throw new IOException(context.getString(R.string.script_id_mismatch));
             return result;
         }
     }
@@ -279,19 +284,30 @@ public final class ScriptLibrary {
         validateId(id);
         if (directory(id).exists()) {
             Document existing = load(id);
-            if (existing.language != language) throw new IllegalArgumentException("脚本身份已用于另一种语言");
+            if (existing.language != language)
+                throw new IllegalArgumentException(context.getString(R.string.script_language_mismatch));
             return existing;
         }
-        if (list().size() >= 32) throw new IOException("脚本库最多保存 32 个脚本");
+        if (list().size() >= 32) throw new IOException(context.getString(R.string.library_full));
         Document doc = new Document(new JSONObject()
                 .put("id", id)
-                .put("title", language.nativeCode() ? "新 " + language.label + " 模块" : "新脚本")
+                .put(
+                        "title",
+                        language.nativeCode()
+                                ? context.getString(R.string.default_module_name, language.label)
+                                : context.getString(R.string.default_script_name))
                 .put("entry", language.nativeCode() ? "scripts.Native" + id.replace("-", "") : DEFAULT_ENTRY)
                 .put(
                         "source",
                         language.nativeCode()
                                 ? NativeCompiler.template(language)
-                                : language == ScriptCompiler.Language.JAVA ? DEFAULT_SOURCE : DEFAULT_KOTLIN_SOURCE)
+                                : String.format(
+                                        Locale.ROOT,
+                                        language == ScriptCompiler.Language.JAVA ? JAVA_TEMPLATE : KOTLIN_TEMPLATE,
+                                        context.getString(
+                                                R.string.script_template_comment,
+                                                "context.hookUnique(...)",
+                                                "context.hook(...)")))
                 .put("language", language.name())
                 .put("modified", System.currentTimeMillis()));
         write(doc);
@@ -305,7 +321,7 @@ public final class ScriptLibrary {
     public synchronized Document save(String id, String title, String entry, String source, String editRevision)
             throws Exception {
         if (title == null || title.trim().isEmpty() || title.length() > 80)
-            throw new IllegalArgumentException("名称须为 1～80 字符");
+            throw new IllegalArgumentException(context.getString(R.string.invalid_script_name));
         ScriptCompiler.validateInput(entry, source);
         Document old = load(id);
         if (editRevision != null) old.requireEditRevision(editRevision);
@@ -337,12 +353,13 @@ public final class ScriptLibrary {
 
     public synchronized Document addNativeLibrary(String id, String name, byte[] bytes, String editRevision)
             throws Exception {
-        if (bytes.length > ScriptCompiler.MAX_OUTPUT_BYTES) throw new IOException("原生库超过 8 MiB");
+        if (bytes.length > ScriptCompiler.MAX_OUTPUT_BYTES)
+            throw new IOException(context.getString(R.string.library_too_large));
         NativeLibraryFile parsed = NativeLibraryFile.read(name, false, bytes);
         Document old = load(id);
         if (editRevision != null) old.requireEditRevision(editRevision);
         if (old.language.nativeCode() && NativeCompiler.libraryName(old.entry).equals(name))
-            throw new IOException("此库名保留给当前 C/C++ 编译产物");
+            throw new IOException(context.getString(R.string.reserved_library_name));
         cleanNativeFiles(old);
         boolean entry = !old.language.nativeCode() && old.nativeLibraries.isEmpty();
         JSONArray files = new JSONArray();
@@ -415,12 +432,13 @@ public final class ScriptLibrary {
         for (NativeAttachment attachment : document.nativeLibraries) {
             byte[] bytes;
             try (InputStream input = new FileInputStream(nativeFile(document.id, attachment.sha256))) {
-                bytes = readBounded(input, attachment.size);
+                bytes = readBounded(context, input, attachment.size);
             }
             NativeLibraryFile library = NativeLibraryFile.read(attachment.name, attachment.entry, bytes);
             if (bytes.length != attachment.size
                     || !library.abi.equals(attachment.abi)
-                    || !library.sha256.equals(attachment.sha256)) throw new IOException("原生库校验失败：" + attachment.name);
+                    || !library.sha256.equals(attachment.sha256))
+                throw new IOException(context.getString(R.string.library_check_failed, attachment.name));
             libraries.add(library);
         }
         return libraries;
@@ -445,10 +463,11 @@ public final class ScriptLibrary {
                 .put("artifactHash", "");
         File published = null;
         if (result.success()) {
-            if (current.language.nativeCode() != (result.nativeLibrary != null)) throw new IOException("编译结果类型不匹配");
+            if (current.language.nativeCode() != (result.nativeLibrary != null))
+                throw new IOException(context.getString(R.string.compile_type_mismatch));
             byte[] bytes;
             try (InputStream input = new FileInputStream(result.artifact)) {
-                bytes = readBounded(input, ScriptCompiler.MAX_OUTPUT_BYTES);
+                bytes = readBounded(context, input, ScriptCompiler.MAX_OUTPUT_BYTES);
             }
             List<NativeLibraryFile> libraries = nativeLibraries(current);
             if (result.nativeLibrary != null) {
@@ -456,7 +475,7 @@ public final class ScriptLibrary {
                     libraries.add(NativeLibraryFile.read(
                             NativeCompiler.libraryName(current.entry),
                             true,
-                            readBounded(input, ScriptCompiler.MAX_OUTPUT_BYTES)));
+                            readBounded(context, input, ScriptCompiler.MAX_OUTPUT_BYTES)));
                 }
             }
             if (!libraries.isEmpty())
@@ -480,13 +499,14 @@ public final class ScriptLibrary {
 
     public synchronized InputStream openCompiled(String id) throws Exception {
         Document doc = load(id);
-        if (!doc.compiled()) throw new IllegalStateException("当前源码尚未编译成功，请回编辑页编译");
+        if (!doc.compiled()) throw new IllegalStateException(context.getString(R.string.compile_first));
         File file = artifactFile(doc);
         byte[] data;
         try (InputStream input = new FileInputStream(file)) {
-            data = readBounded(input, ScriptCompiler.MAX_OUTPUT_BYTES);
+            data = readBounded(context, input, ScriptCompiler.MAX_OUTPUT_BYTES);
         }
-        if (!BundleSigner.sha256Hex(data).equals(doc.artifactHash)) throw new IOException("编译产物校验失败，请重新编译");
+        if (!BundleSigner.sha256Hex(data).equals(doc.artifactHash))
+            throw new IOException(context.getString(R.string.artifact_check_failed));
         return new ByteArrayInputStream(data);
     }
 
@@ -499,7 +519,7 @@ public final class ScriptLibrary {
 
     private File artifactFile(Document doc) throws IOException {
         if (!doc.artifact.matches("artifact-[0-9a-f]{64}\\.dexs") || !doc.artifactHash.matches("[0-9a-f]{64}"))
-            throw new IOException("无效的编译产物记录");
+            throw new IOException(context.getString(R.string.invalid_artifact_record));
         return new File(directory(doc.id), doc.artifact);
     }
 
@@ -527,12 +547,12 @@ public final class ScriptLibrary {
         }
     }
 
-    static byte[] readBounded(InputStream input, int max) throws IOException {
+    static byte[] readBounded(Context context, InputStream input, int max) throws IOException {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         byte[] buffer = new byte[8192];
         int count;
         while ((count = input.read(buffer)) != -1) {
-            if (count > max - output.size()) throw new IOException("文件超过大小限制");
+            if (count > max - output.size()) throw new IOException(context.getString(R.string.file_too_large));
             output.write(buffer, 0, count);
         }
         return output.toByteArray();

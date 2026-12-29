@@ -27,6 +27,8 @@ DexKit, EzXHelper core, dexlib2, ECJ, Kotlin and R8 use Maven packages pinned in
 
 The HTTP MCP endpoint uses `io.modelcontextprotocol:kotlin-sdk-server:0.17.0` and `io.ktor:ktor-server-cio:3.6.1` from Maven Central. Their source trees are not vendored or modified. See [MCP dependency notices](notices/mcp/README.md).
 
+The Compose UI uses the [Miuix](https://github.com/compose-miuix-ui/miuix) Android artifacts pinned in the version catalog ([Apache 2.0](notices/miuix/miuix-LICENSE)). The adaptive layout and dialog focus handling adapt the Miuix skill examples ([MIT](notices/miuix/skill-LICENSE)).
+
 ECJ and D8 compile scripts against Android SDK stubs and the project compiler SDK. Annotation processing is disabled. The controller-owned `javax.lang.model.SourceVersion` compatibility enum supports ECJ's version probe; it is not a full JSR-269 implementation.
 
 The official Kotlin compiler is adapted from published binary/source archives by `scripts/build-kotlin-compiler.py`. Reviewable source patches live in `scripts/kotlin-compiler/`; the host-only atomic adapter and isolated bridge live in `script-compiler/`. The compiler is packaged as a resource and loaded only in the private `:compiler` process. Its internal dependencies are isolated from the controller and script runtime. User scripts share the module's published Kotlin stdlib. Preserve [the compiler's licenses, notices and dependency provenance](notices/kotlin-compiler/README.md).

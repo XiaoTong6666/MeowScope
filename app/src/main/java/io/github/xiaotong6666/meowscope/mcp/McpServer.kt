@@ -310,7 +310,7 @@ class McpServer(context: Context, port: Int, token: String, failure: Consumer<Th
         ) { arguments ->
             require(arguments.keys.all { it in setOf("id", "revision") }) { "Unknown argument" }
             val document = library.load(requiredString(arguments, "id"))
-            if (document.revision != requiredString(arguments, "revision")) throw ScriptLibrary.RevisionConflictException()
+            if (document.revision != requiredString(arguments, "revision")) throw ScriptLibrary.RevisionConflictException(application)
             compilation(compiler.compile(document))
         }
         tool(
@@ -365,7 +365,7 @@ class McpServer(context: Context, port: Int, token: String, failure: Consumer<Th
             ),
         ) { arguments ->
             require(arguments.keys.all { it in setOf("afterId", "limit") }) { "Unknown argument" }
-            val after = string(arguments, "afterId")?.also(ScriptLibrary::validateId)
+            val after = string(arguments, "afterId")?.also(library::validateId)
             val limit = integer(arguments, "limit", 20, 1, 20)
             val remaining = library.deletedDeployments().entries.filter { after == null || it.key > after }
             val page = remaining.take(limit)
@@ -376,7 +376,7 @@ class McpServer(context: Context, port: Int, token: String, failure: Consumer<Th
                         page.map {
                             buildJsonObject {
                                 put("id", it.key)
-                                put("scriptId", ScriptLibrary.scriptId(it.key))
+                                put("scriptId", library.scriptId(it.key))
                                 put("title", it.value)
                             }
                         },
@@ -416,7 +416,7 @@ class McpServer(context: Context, port: Int, token: String, failure: Consumer<Th
             val id = requiredString(arguments, "id")
             val digest = requiredString(arguments, "sha256")
             val data = synchronized(library) {
-                if (library.load(id).artifactHash != digest) throw ScriptLibrary.RevisionConflictException()
+                if (library.load(id).artifactHash != digest) throw ScriptLibrary.RevisionConflictException(application)
                 library.openCompiled(id).use { it.readBytes() }
             }
             val offset = integer(arguments, "offset", 0, 0, data.size)
@@ -528,7 +528,7 @@ class McpServer(context: Context, port: Int, token: String, failure: Consumer<Th
             idempotent = true,
         ) { arguments ->
             require(arguments.keys.all { it in setOf("uploadId", "format", "id", "editRevision", "name", "sha256", "size") }) { "Unknown argument" }
-            val id = requiredString(arguments, "uploadId").also(ScriptLibrary::validateId)
+            val id = requiredString(arguments, "uploadId").also(library::validateId)
             val format = requiredString(arguments, "format")
             require(format in setOf("native", "bundle")) { "Unknown artifact format" }
             val document = if (format == "native") requiredString(arguments, "id") else ""
@@ -757,7 +757,7 @@ class McpServer(context: Context, port: Int, token: String, failure: Consumer<Th
     }
 
     private fun documents(afterId: String?, limit: Int): JsonObject {
-        if (afterId != null) ScriptLibrary.validateId(afterId)
+        if (afterId != null) library.validateId(afterId)
         val remaining = library.list().sortedBy { it.id }.filter { afterId == null || it.id > afterId }
         val page = remaining.take(limit)
         return buildJsonObject {

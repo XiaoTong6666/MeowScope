@@ -1,46 +1,41 @@
 package io.github.xiaotong6666.meowscope.control;
 
-import android.app.Activity;
 import android.os.Bundle;
-import android.widget.*;
-import io.github.xiaotong6666.meowscope.editor.EditorViews;
+import androidx.activity.ComponentActivity;
+import io.github.xiaotong6666.meowscope.R;
 import io.github.xiaotong6666.meowscope.protocol.ControlProtocol;
 import java.util.ArrayList;
 import java.util.concurrent.*;
 
 /** Cursor is scoped to an immutable target startup instance; errors never consume it. */
-public final class TargetLogsActivity extends Activity {
+public final class TargetLogsActivity extends ComponentActivity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private String instance;
     private long cursor;
-    private TextView status, lines;
-    private Button more;
+    private final TimelineScreen screen = new TimelineScreen();
     private boolean destroyed;
 
     @Override
     public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        LinearLayout page = EditorViews.page(this, "目标日志");
         instance = getIntent().getStringExtra("instance");
         try {
             ControlProtocol.token(instance);
         } catch (Exception invalid) {
-            EditorViews.text(page, "请从目标控制页打开日志。");
+            screen.error(this, getString(R.string.target_logs), getString(R.string.logs_open_hint));
             return;
         }
-        status = EditorViews.text(page, getIntent().getStringExtra("process"));
-        more = EditorViews.button(page, "读取下一页 / 刷新", this::read);
-        lines = EditorViews.text(page, "");
-        lines.setTextIsSelectable(true);
+        screen.setStatus(getIntent().getStringExtra("process"));
         if (saved != null) {
             cursor = saved.getLong("cursor");
-            lines.setText(saved.getString("lines", ""));
+            screen.setLines(saved.getString("lines", ""));
         }
+        screen.attach(this, getString(R.string.target_logs), this::read, null);
         read();
     }
 
     private void read() {
-        more.setEnabled(false);
+        screen.setBusy(true);
         Bundle query = new Bundle();
         query.putString("instance", instance);
         query.putLong("cursor", cursor);
@@ -57,14 +52,15 @@ public final class TargetLogsActivity extends Activity {
             Bundle result = response;
             runOnUiThread(() -> {
                 if (destroyed) return;
-                more.setEnabled(true);
+                screen.setBusy(false);
                 if (!"OK".equals(result.getString("code"))) {
-                    status.setText("读取未完成：" + result.getString("code") + "\n" + result.getString("message", "")
-                            + "\n游标未前进，可稍后重试。");
+                    screen.setStatus(getString(
+                            R.string.logs_read_failed, result.getString("code"), result.getString("message", "")));
                     return;
                 }
-                StringBuilder text = new StringBuilder(lines.getText());
-                if (result.getBoolean("gap")) text.append("\n[部分早期日志已被目标缓冲区淘汰]\n");
+                StringBuilder text = new StringBuilder(screen.getLines());
+                if (result.getBoolean("gap"))
+                    text.append('\n').append(getString(R.string.logs_gap)).append('\n');
                 ArrayList<Bundle> entries = result.getParcelableArrayList("lines");
                 if (entries != null)
                     for (Bundle line : entries) {
@@ -74,10 +70,11 @@ public final class TargetLogsActivity extends Activity {
                                 .append('\n');
                         cursor = line.getLong("sequence");
                     }
-                if (text.length() > 48000) text.delete(0, text.length() - 48000).insert(0, "[页面仅保留最近 48K 字符]\n");
-                lines.setText(text);
-                status.setText(
-                        "已读至 " + cursor + " · 目标保留 " + result.getLong("oldest") + "～" + result.getLong("latest"));
+                if (text.length() > 48000)
+                    text.delete(0, text.length() - 48000).insert(0, getString(R.string.logs_limit) + "\n");
+                screen.setLines(text.toString());
+                screen.setStatus(
+                        getString(R.string.logs_progress, cursor, result.getLong("oldest"), result.getLong("latest")));
             });
         });
     }
@@ -85,7 +82,7 @@ public final class TargetLogsActivity extends Activity {
     @Override
     public void onSaveInstanceState(Bundle state) {
         state.putLong("cursor", cursor);
-        if (lines != null) state.putString("lines", lines.getText().toString());
+        state.putString("lines", screen.getLines());
         super.onSaveInstanceState(state);
     }
 

@@ -1,11 +1,10 @@
 package io.github.xiaotong6666.meowscope.control;
 
-import android.app.Activity;
 import android.content.*;
 import android.net.Uri;
 import android.os.*;
-import android.widget.*;
-import io.github.xiaotong6666.meowscope.editor.EditorViews;
+import androidx.activity.ComponentActivity;
+import io.github.xiaotong6666.meowscope.R;
 import io.github.xiaotong6666.meowscope.protocol.ControlProtocol;
 import java.io.*;
 import java.lang.ref.WeakReference;
@@ -15,7 +14,7 @@ import java.util.concurrent.*;
 import org.json.JSONObject;
 
 /** Bounded timeline for one exact process/session. Export includes only the explicitly read events. */
-public final class ObservationActivity extends Activity {
+public final class ObservationActivity extends ComponentActivity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private static final ThreadPoolExecutor EXPORTS = new ThreadPoolExecutor(
             1,
@@ -28,15 +27,13 @@ public final class ObservationActivity extends Activity {
     private final ArrayDeque<String> loaded = new ArrayDeque<>();
     private Bundle identity;
     private long cursor;
-    private TextView status, timeline;
-    private Button more, export;
+    private final TimelineScreen screen = new TimelineScreen();
     private boolean destroyed;
     private static final int EXPORT = 6201;
 
     @Override
     public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        LinearLayout page = EditorViews.page(this, "脚本观察时间线");
         identity = new Bundle();
         try {
             for (String key : new String[] {"instance", "sessionId", "scriptId"})
@@ -47,14 +44,13 @@ public final class ObservationActivity extends Activity {
             identity.putLong("generation", getIntent().getLongExtra("generation", 0));
             if (identity.getLong("generation") < 1) throw new IllegalArgumentException();
         } catch (RuntimeException invalid) {
-            EditorViews.text(page, "请从脚本控制页接管会话后打开。");
+            screen.error(this, getString(R.string.timeline), getString(R.string.timeline_open_hint));
             return;
         }
-        status = EditorViews.text(page, "每次读取最多 16 条；页面保留最近 512 条已读取事件。");
-        more = EditorViews.button(page, "读取下一页 / 刷新", this::read);
-        export = EditorViews.button(page, "导出已读取事件", () -> {
+        screen.setStatus(getString(R.string.timeline_limit));
+        screen.attach(this, getString(R.string.timeline), this::read, () -> {
             if (loaded.isEmpty()) {
-                status.setText("尚未读取事件。");
+                screen.setStatus(getString(R.string.read_events_first));
                 return;
             }
             try {
@@ -66,16 +62,14 @@ public final class ObservationActivity extends Activity {
                                         Intent.EXTRA_TITLE, "meowscope-" + identity.getString("sessionId") + ".jsonl"),
                         EXPORT);
             } catch (ActivityNotFoundException missing) {
-                status.setText("系统文件保存界面不可用。");
+                screen.setStatus(getString(R.string.save_picker_unavailable));
             }
         });
-        timeline = EditorViews.text(page, "");
-        timeline.setTextIsSelectable(true);
         read();
     }
 
     private void read() {
-        more.setEnabled(false);
+        screen.setBusy(true);
         Bundle query = new Bundle(identity);
         query.putLong("cursor", cursor);
         query.putInt("limit", 16);
@@ -89,9 +83,9 @@ public final class ObservationActivity extends Activity {
             Bundle result = response;
             runOnUiThread(() -> {
                 if (destroyed) return;
-                more.setEnabled(true);
+                screen.setBusy(false);
                 if (!"OK".equals(result.getString("code"))) {
-                    status.setText("读取未完成：" + result.getString("code") + "。游标未前进，可稍后重试。");
+                    screen.setStatus(getString(R.string.events_read_failed, result.getString("code")));
                     return;
                 }
                 try {
@@ -110,8 +104,9 @@ public final class ObservationActivity extends Activity {
                         next = event.getLong("sequence");
                         parsed.add(event);
                     }
-                    StringBuilder text = new StringBuilder(timeline.getText());
-                    if (result.getBoolean("gap")) text.append("\n[部分早期事件已被缓冲区淘汰]\n");
+                    StringBuilder text = new StringBuilder(screen.getLines());
+                    if (result.getBoolean("gap"))
+                        text.append('\n').append(getString(R.string.events_gap)).append('\n');
                     for (int i = 0; i < parsed.size(); i++) {
                         JSONObject event = parsed.get(i);
                         text.append(event.getLong("sequence"))
@@ -121,8 +116,8 @@ public final class ObservationActivity extends Activity {
                                 .append(event.getString("label"))
                                 .append("  TID ")
                                 .append(event.getInt("tid"))
-                                .append("  窗口 ")
-                                .append(event.getLong("window"))
+                                .append("  ")
+                                .append(getString(R.string.event_window, event.getLong("window")))
                                 .append("  ")
                                 .append(event.getLong("durationNanos") / 1000)
                                 .append(" μs\n");
@@ -131,13 +126,17 @@ public final class ObservationActivity extends Activity {
                     }
                     cursor = next;
                     if (text.length() > 48000)
-                        text.delete(0, text.length() - 48000).insert(0, "[仅显示最近 48K 字符]\n");
-                    timeline.setText(text);
-                    status.setText("已读至 " + cursor + " / " + result.getLong("latest") + "；淘汰 "
-                            + result.getLong("dropped") + "；观察错误 "
-                            + result.getLong("errors") + "。导出只包含已读取的 " + loaded.size() + " 条事件。");
+                        text.delete(0, text.length() - 48000).insert(0, getString(R.string.events_limit) + "\n");
+                    screen.setLines(text.toString());
+                    screen.setStatus(getString(
+                            R.string.events_progress,
+                            cursor,
+                            result.getLong("latest"),
+                            result.getLong("dropped"),
+                            result.getLong("errors"),
+                            loaded.size()));
                 } catch (Throwable malformed) {
-                    status.setText("事件数据校验失败，请重新读取。");
+                    screen.setStatus(getString(R.string.events_invalid));
                 }
             });
         });
@@ -149,19 +148,19 @@ public final class ObservationActivity extends Activity {
         if (request != EXPORT || result != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         if (!"content".equals(uri.getScheme()) || loaded.isEmpty()) {
-            status.setText("没有可导出的事件，请重新读取。");
+            screen.setStatus(getString(R.string.nothing_to_export));
             return;
         }
-        export.setEnabled(false);
-        status.setText("正在写入已读取事件…");
+        screen.setExporting(true);
+        screen.setStatus(getString(R.string.export_writing));
         Context application = getApplicationContext();
         List<String> snapshot = new ArrayList<>(loaded);
         WeakReference<ObservationActivity> receiver = new WeakReference<>(this);
         try {
             EXPORTS.execute(new ExportJob(application, uri, snapshot, receiver));
         } catch (RejectedExecutionException busy) {
-            export.setEnabled(true);
-            status.setText("上次导出仍在写入，请稍后重试。");
+            screen.setExporting(false);
+            screen.setStatus(getString(R.string.export_busy));
         }
     }
 
@@ -187,16 +186,19 @@ public final class ObservationActivity extends Activity {
                     output.write('\n');
                 }
                 output.flush();
-                outcome = "已导出 " + rows.size() + " 条已读取事件。";
+                outcome = application
+                        .getResources()
+                        .getQuantityString(R.plurals.events_exported, rows.size(), rows.size());
             } catch (Exception failure) {
-                outcome = "导出未完成：" + failure.getClass().getSimpleName();
+                outcome = application.getString(
+                        R.string.export_incomplete, failure.getClass().getSimpleName());
             }
             String text = outcome;
             new Handler(Looper.getMainLooper()).post(() -> {
                 ObservationActivity activity = receiver.get();
                 if (activity == null || activity.destroyed) return;
-                activity.export.setEnabled(true);
-                activity.status.setText(text);
+                activity.screen.setExporting(false);
+                activity.screen.setStatus(text);
             });
         }
     }

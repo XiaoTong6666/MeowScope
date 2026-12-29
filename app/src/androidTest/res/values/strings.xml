@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Match the framework and System UI in their own language, independent of the app locale. -->
+    <string name="scope_user_zh" translatable="false">"用户 "</string>
+    <string name="scope_suffix_zh" translatable="false">" 上的 %1$s 请求将 %2$s 添加至其作用域。"</string>
+    <string name="allow_zh" translatable="false">允许</string>
+    <string name="deny_zh" translatable="false">拒绝</string>
+    <string name="expand_zh" translatable="false">展开</string>
+    <string name="system_zh" translatable="false">Android 系统</string>
+    <string name="system_compact_zh" translatable="false">Android系统</string>
+</resources>

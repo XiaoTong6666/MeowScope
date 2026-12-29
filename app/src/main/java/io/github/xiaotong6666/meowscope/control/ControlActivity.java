@@ -1,8 +1,8 @@
 package io.github.xiaotong6666.meowscope.control;
 
+import static io.github.xiaotong6666.meowscope.control.ControlSection.*;
 import static io.github.xiaotong6666.meowscope.protocol.ControlProtocol.*;
 
-import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetFileDescriptor;
@@ -10,10 +10,12 @@ import android.net.Uri;
 import android.os.*;
 import android.system.*;
 import android.widget.*;
+import androidx.activity.ComponentActivity;
+import androidx.annotation.StringRes;
+import io.github.xiaotong6666.meowscope.R;
 import io.github.xiaotong6666.meowscope.editor.DocumentImport;
 import io.github.xiaotong6666.meowscope.editor.DocumentImport.ImportCancellation;
 import io.github.xiaotong6666.meowscope.editor.DocumentImport.PollingDocumentInputStream;
-import io.github.xiaotong6666.meowscope.editor.EditorViews;
 import io.github.xiaotong6666.meowscope.editor.ScriptLibrary;
 import io.github.xiaotong6666.meowscope.protocol.*;
 import java.io.*;
@@ -22,11 +24,9 @@ import java.util.*;
 import java.util.concurrent.*;
 
 /** Shared DEPLOYMENT transport controls for private source documents and imported bundles. */
-public final class ControlActivity extends Activity {
+public final class ControlActivity extends ComponentActivity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private TextView output, artifactInfo;
-    private EditText packageName, scriptName;
-    private LinearLayout controls;
+    private final ControlScreen screen = new ControlScreen();
     private String scriptInput;
     private String documentId;
     private String reloadRequest;
@@ -41,9 +41,6 @@ public final class ControlActivity extends Activity {
     private Bundle importedArtifact, pending;
     private String importedName;
     private static final int OPEN_BUNDLE = 3103;
-    private Spinner targetPicker;
-    private Spinner deployMode, startupStage;
-    private EditText startupProcess;
     private boolean startupMode, terminateAfterDeploy;
     private String processInput;
     private StartupProfile.Stage stageInput;
@@ -54,37 +51,31 @@ public final class ControlActivity extends Activity {
     private boolean destroyed, actionBusy;
     private long uiEpoch;
     private ImportJob importing;
-    private Button cancelImport;
     private static final Handler IMPORT_UI = new Handler(Looper.getMainLooper());
 
     private interface Work {
         String run() throws Exception;
     }
 
-    private void action(LinearLayout layout, String name, Work work) {
-        Button button = new Button(this);
-        button.setText(name);
-        layout.addView(button);
-        button.setOnClickListener(v -> {
+    private void action(ControlSection group, @StringRes int name, Work work) {
+        screen.add(group, name, () -> {
+            if (actionBusy || screen.getImporting()) return;
             actionBusy = true;
             uiEpoch++;
-            packageInput = packageName.getText().toString().trim();
-            scriptInput =
-                    documentId == null ? scriptName.getText().toString().trim() : ScriptLibrary.scriptId(documentId);
-            int position = targetPicker.getSelectedItemPosition();
+            packageInput = screen.getPackageInput().trim();
+            scriptInput = documentId == null
+                    ? screen.getScriptId().trim()
+                    : ScriptLibrary.get(this).scriptId(documentId);
+            int position = screen.getSelected();
             selection = position >= 0 && position < targets.size() ? new Bundle(targets.get(position)) : null;
-            startupMode = deployMode.getSelectedItemPosition() != 0;
-            terminateAfterDeploy = deployMode.getSelectedItemPosition() == 2;
-            processInput = startupProcess.getText().toString().trim();
-            stageInput = startupStage.getSelectedItemPosition() == 1
-                    ? StartupProfile.Stage.PACKAGE_LOADED
-                    : StartupProfile.Stage.PACKAGE_READY;
+            startupMode = screen.getMode() != 0;
+            terminateAfterDeploy = screen.getMode() == 2;
+            processInput = screen.getProcess().trim();
+            stageInput =
+                    screen.getStage() == 1 ? StartupProfile.Stage.PACKAGE_LOADED : StartupProfile.Stage.PACKAGE_READY;
             // One UI operation at a time. The view snapshot belongs to this operation until its worker returns.
-            layout.setEnabled(false);
-            button.setEnabled(false);
-            for (int i = 0; i < layout.getChildCount(); i++)
-                layout.getChildAt(i).setEnabled(false);
-            output.setText("处理中…");
+            screen.setBusy(true);
+            screen.setOutput(getString(R.string.processing));
             worker.execute(() -> {
                 String text;
                 try {
@@ -96,14 +87,10 @@ public final class ControlActivity extends Activity {
                 String value = text;
                 runOnUiThread(() -> {
                     if (destroyed) return;
-                    output.setText(value);
+                    screen.setOutput(value);
                     actionBusy = false;
-                    layout.setEnabled(true);
-                    for (int i = 0; i < layout.getChildCount(); i++)
-                        layout.getChildAt(i).setEnabled(true);
-                    if (documentId != null) scriptName.setEnabled(false);
-                    if (cancelImport != null)
-                        cancelImport.setEnabled(importing != null && !importing.cancellation.canceled());
+                    screen.setBusy(false);
+                    screen.setImporting(importing != null && !importing.cancellation.canceled());
                 });
             });
         });
@@ -112,14 +99,6 @@ public final class ControlActivity extends Activity {
     @Override
     public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        if (getActionBar() != null) getActionBar().hide();
-        if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
-        else
-            getWindow()
-                    .getDecorView()
-                    .setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                            | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                            | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         documentId = getIntent().getStringExtra("documentId");
         String documentTitle = null;
         if (documentId != null) {
@@ -133,7 +112,7 @@ public final class ControlActivity extends Activity {
                     if (documentTitle == null) throw missing;
                 }
             } catch (Exception invalid) {
-                Toast.makeText(this, "无法打开脚本：" + invalid.getMessage(), Toast.LENGTH_LONG)
+                Toast.makeText(this, getString(R.string.open_script_failed, invalid.getMessage()), Toast.LENGTH_LONG)
                         .show();
                 finish();
                 return;
@@ -141,120 +120,75 @@ public final class ControlActivity extends Activity {
         }
         var storage = storage();
         restoreState(storage);
-        LinearLayout layout = new LinearLayout(this);
-        controls = layout;
-        layout.setOrientation(LinearLayout.VERTICAL);
-        packageName = new EditText(this);
-        packageName.setHint("目标包名");
-        layout.addView(packageName);
-        scriptName = new EditText(this);
-        scriptName.setHint("脚本 ID");
-        scriptName.setTag("script-id");
-        scriptName.setSingleLine(true);
-        scriptName.setText(
+        screen.setScriptId(
                 documentId == null
                         ? storage.getString("selectedScriptId", "deployment")
-                        : ScriptLibrary.scriptId(documentId));
-        if (documentId != null) {
-            scriptName.setEnabled(false);
-            setTitle(documentTitle);
-        }
-        layout.addView(scriptName);
-        output = new TextView(this);
-        targetPicker = new Spinner(this);
-        layout.addView(targetPicker);
-        deployMode = new Spinner(this);
-        deployMode.setAdapter(new ArrayAdapter<>(
-                this, android.R.layout.simple_spinner_dropdown_item, new String[] {"立即生效", "下次启动生效", "发布并结束所选进程（下次启动加载）"
-                }));
-        deployMode.setTag("deployment-mode");
+                        : ScriptLibrary.get(this).scriptId(documentId));
+        if (documentId != null) setTitle(documentTitle);
         if (document != null && (document.language.nativeCode() || !document.nativeLibraries.isEmpty()))
-            deployMode.setSelection(1);
-        layout.addView(deployMode);
-        if (documentId != null && document == null) deployMode.setVisibility(android.view.View.GONE);
-        EditorViews.text(
-                layout,
-                "C/C++ 原生模块：需要早加载时选择“下次启动生效”。更新 .so 后选择“发布并结束所选进程”，再重新打开目标。\n" + "停止脚本不卸载原生库；已打包的原生模块可从下方 .dexs 入口导入。");
-        startupProcess = new EditText(this);
-        startupProcess.setHint("启动进程名（留空使用包名，* 表示所有进程）");
-        startupProcess.setSingleLine(true);
-        layout.addView(startupProcess);
-        startupStage = new Spinner(this);
-        startupStage.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, new String[] {
-            "Application 创建前（默认）", "Factory 创建前（高级，API 29+）"
-        }));
-        layout.addView(startupStage);
-        if (documentId != null && document == null) startupStage.setVisibility(android.view.View.GONE);
-        addTargetActions(layout);
-        artifactInfo = new TextView(this);
-        artifactInfo.setText(
+            screen.setMode(1);
+        addTargetActions();
+        addScriptActions();
+        screen.setArtifact(
                 document != null
-                        ? "源码脚本：" + document.title + "\n原生库："
-                                + (document.nativeLibraries.size() + (document.language.nativeCode() ? 1 : 0))
-                                + " 个；部署时将校验源码、原生库配置及编译产物。"
+                        ? getString(
+                                R.string.source_artifact,
+                                document.title,
+                                document.nativeLibraries.size() + (document.language.nativeCode() ? 1 : 0))
                         : documentId != null
-                                ? "部署记录：" + documentTitle + "\n本地源码已删除。仍可查询和停止已有会话，或停用启动配置；此页不再部署新的脚本。"
-                                : importedArtifact == null ? "尚未选择外部 .dexs 脚本" : "所选脚本：" + importedName);
-        layout.addView(artifactInfo);
-        Button choose = new Button(this);
-        choose.setText("选择预编译 .dexs 脚本");
-        layout.addView(choose);
-        if (documentId != null) choose.setVisibility(android.view.View.GONE);
-        choose.setOnClickListener(v -> {
-            try {
-                startActivityForResult(
-                        new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                                .addCategory(Intent.CATEGORY_OPENABLE)
-                                .setType("*/*"),
-                        OPEN_BUNDLE);
-            } catch (android.content.ActivityNotFoundException unavailable) {
-                output.setText("系统文档选择器不可用，请启用后重试。");
-            }
-        });
-        cancelImport = new Button(this);
-        cancelImport.setText("取消文件导入");
-        cancelImport.setEnabled(false);
-        layout.addView(cancelImport);
-        if (documentId != null) cancelImport.setVisibility(android.view.View.GONE);
-        cancelImport.setOnClickListener(view -> {
-            ImportJob job = importing;
-            if (job == null) return;
-            if (job.cancellation.cancel()) {
-                output.setText("已请求取消文件导入，没有部署脚本；提供方未响应时，后台读取可能仍在收尾。");
-                setImportControls(false);
-            } else output.setText("文件读取已完成，正在保存选择；没有部署脚本。");
-        });
-        addScriptActions(layout);
-        Button logPage = new Button(this);
-        logPage.setText("打开目标日志页");
-        layout.addView(logPage);
-        Button observationPage = new Button(this);
-        observationPage.setText("本次脚本观察时间线");
-        layout.addView(observationPage);
-        observationPage.setOnClickListener(v -> {
-            if (latest == null) {
-                output.setText("请先部署脚本或接管目标已有脚本。");
-                return;
-            }
-            startActivity(new Intent(this, ObservationActivity.class).putExtras(new Bundle(latest)));
-        });
-        logPage.setOnClickListener(v -> {
-            int position = targetPicker.getSelectedItemPosition();
-            if (position < 0 || position >= targets.size()) {
-                output.setText("请先刷新并选择已就绪目标");
-                return;
-            }
-            Bundle target = targets.get(position);
-            startActivity(new Intent(this, TargetLogsActivity.class)
-                    .putExtra("instance", target.getString("instance"))
-                    .putExtra("process", target.getString("process")));
-        });
-        layout.addView(output);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(layout);
-        EditorViews.applyInsets(scroll, 0);
-        setContentView(scroll);
-        scroll.requestApplyInsets();
+                                ? getString(R.string.deployment_record, documentTitle)
+                                : importedArtifact == null
+                                        ? getString(R.string.no_bundle_selected)
+                                        : getString(R.string.selected_script, importedName));
+        if (saved != null) {
+            screen.setPackageInput(saved.getString("targetPackage", ""));
+            if (documentId == null) screen.setScriptId(saved.getString("scriptId", screen.getScriptId()));
+            screen.setProcess(saved.getString("startupProcess", ""));
+            screen.setMode(saved.getInt("deploymentMode", screen.getMode()));
+            screen.setStage(saved.getInt("startupStage", 0));
+        }
+        screen.attach(this, documentId != null, documentId != null && document == null);
+    }
+
+    void chooseBundle() {
+        try {
+            startActivityForResult(
+                    new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("*/*"),
+                    OPEN_BUNDLE);
+        } catch (android.content.ActivityNotFoundException unavailable) {
+            screen.setOutput(getString(R.string.picker_unavailable));
+        }
+    }
+
+    void cancelImport() {
+        ImportJob job = importing;
+        if (job == null) return;
+        if (job.cancellation.cancel()) {
+            screen.setOutput(getString(R.string.import_cancel_requested));
+            setImportControls(false);
+        } else screen.setOutput(getString(R.string.import_saving));
+    }
+
+    void openObservation() {
+        if (latest == null) {
+            screen.setOutput(getString(R.string.select_session_first));
+            return;
+        }
+        startActivity(new Intent(this, ObservationActivity.class).putExtras(new Bundle(latest)));
+    }
+
+    void openLogs() {
+        int position = screen.getSelected();
+        if (position < 0 || position >= targets.size()) {
+            screen.setOutput(getString(R.string.select_target_first));
+            return;
+        }
+        Bundle target = targets.get(position);
+        startActivity(new Intent(this, TargetLogsActivity.class)
+                .putExtra("instance", target.getString("instance"))
+                .putExtra("process", target.getString("process")));
     }
 
     private void restoreState(android.content.SharedPreferences storage) {
@@ -274,7 +208,7 @@ public final class ControlActivity extends Activity {
             importedArtifact.putString("sha256", storage.getString("import.sha256", null));
             importedArtifact.putInt("size", storage.getInt("import.size", 0));
             importedArtifact.putInt("sdk", 1);
-            importedName = storage.getString("import.name", "已选择的 .dexs");
+            importedName = storage.getString("import.name", getString(R.string.selected_bundle));
         }
         if (storage.contains("pending.requestId")) {
             pending = new Bundle();
@@ -286,8 +220,8 @@ public final class ControlActivity extends Activity {
         }
     }
 
-    private void addTargetActions(LinearLayout layout) {
-        action(layout, "刷新连接与目标", () -> {
+    private void addTargetActions() {
+        action(Connection, R.string.refresh_targets, () -> {
             var state = ControlState.get(this);
             var info = state.info();
             var inventory = state.inventory();
@@ -300,13 +234,13 @@ public final class ControlActivity extends Activity {
                 for (Bundle b : targets)
                     labels.add(b.getString("process") + " / " + b.getInt("pid")
                             + (b.containsKey("role") ? " / " + b.getString("role") : ""));
-                targetPicker.setAdapter(
-                        new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, labels));
+                screen.setTargets(labels);
+                screen.setSelected(0);
             });
-            return "LSP API " + info.getInt("api") + "\n已授权：" + info.getStringArrayList("scope") + "\n已就绪目标："
-                    + list.size();
+            return getString(
+                    R.string.connection_details, info.getInt("api"), info.getStringArrayList("scope"), list.size());
         });
-        action(layout, "申请目标作用域", () -> {
+        action(Scope, R.string.request_scope, () -> {
             Bundle request = ControlState.get(this).requestScope(packageInput);
             if (request.getString("requestId") == null) return display(request);
             for (int i = 0; i < 100; i++) {
@@ -314,25 +248,34 @@ public final class ControlActivity extends Activity {
                 if (!"PENDING".equals(result.getString("code"))) return display(result);
                 Thread.sleep(200);
             }
-            return "授权请求仍待用户处理，请在 LSP 通知中确认；授权后需重启尚未注入的目标。";
+            return getString(R.string.scope_pending);
         });
-        action(layout, "移除目标作用域", () -> display(ControlState.get(this).removeScope(packageInput)));
-        action(layout, "允许隔离子进程调试", () -> display(ControlState.get(this).enableDebugProcesses(packageInput, true)));
-        action(layout, "关闭后续隔离子进程注入", () -> display(ControlState.get(this).enableDebugProcesses(packageInput, false)));
-        action(layout, "Root syscall 观察", () -> {
+        action(
+                Scope,
+                R.string.remove_scope,
+                () -> display(ControlState.get(this).removeScope(packageInput)));
+        action(
+                Scope,
+                R.string.enable_isolated,
+                () -> display(ControlState.get(this).enableDebugProcesses(packageInput, true)));
+        action(
+                Scope,
+                R.string.disable_isolated,
+                () -> display(ControlState.get(this).enableDebugProcesses(packageInput, false)));
+        action(Inspection, R.string.root_trace, () -> {
             String pkg = packageInput;
             runOnUiThread(() -> {
                 if (!destroyed) startActivity(new Intent(this, RootTraceActivity.class).putExtra("package", pkg));
             });
-            return "已打开 syscall 采集准备页面。";
+            return getString(R.string.trace_opened);
         });
     }
 
-    private void addScriptActions(LinearLayout layout) {
+    private void addScriptActions() {
         if (documentId == null || document != null)
-            action(layout, "部署所选脚本", () -> {
+            action(Deployment, R.string.deploy_selected, () -> {
                 if (document != null) {
-                    if (pending != null) return "上次操作尚未确认，请先查询本次脚本状态。";
+                    if (pending != null) return getString(R.string.previous_unconfirmed);
                     // Save navigation before staging: deletion can race the first remote deployment.
                     ScriptLibrary.get(this).rememberDeployment(documentId);
                     Bundle compiled;
@@ -341,54 +284,53 @@ public final class ControlActivity extends Activity {
                     }
                     return deploySelected(compiled);
                 }
-                if (importedArtifact == null) return "请先选择预编译 .dexs 脚本。";
+                if (importedArtifact == null) return getString(R.string.choose_bundle_first);
                 return deploySelected(new Bundle(importedArtifact));
             });
         if (io.github.xiaotong6666.meowscope.BuildConfig.DEBUG && documentId == null)
-            action(layout, "部署内置测试脚本", () -> {
+            action(Deployment, R.string.deploy_example, () -> {
                 if (!"io.github.xiaotong6666.meowscope.testtarget"
-                        .equals(selected().getString("package"))) return "内置示例仅适用于 meowscope 测试目标；其他目标请选择相应的 .dexs 脚本。";
+                        .equals(selected().getString("package"))) return getString(R.string.example_target_only);
                 Bundle artifact;
                 try (var in = getAssets().open("deployment-hook.dexs")) {
                     artifact = ControlState.get(this).stage(in);
                 }
                 return deploySelected(artifact);
             });
-        action(layout, "停止本次脚本", () -> stopLatest(true));
-        action(layout, "仅停止当前会话（保留启动配置）", () -> stopLatest(false));
-        action(layout, "结束所选进程（保留启动配置）", () -> {
+        action(Session, R.string.stop_script, () -> stopLatest(true));
+        action(Session, R.string.stop_session, () -> stopLatest(false));
+        action(Session, R.string.end_process, () -> {
             String instance = selected().getString("instance");
             rememberProcessExit(instance);
             return display(ControlState.get(this).terminateTarget(instance));
         });
-        action(layout, "查询上次进程退出结果", () -> {
+        action(Session, R.string.check_exit, () -> {
             String instance = storage().getString("processExitInstance", null);
             return instance == null
-                    ? "尚未请求结束进程。"
+                    ? getString(R.string.exit_not_requested)
                     : display(ControlState.get(this).processExitResult(instance));
         });
-        action(layout, "查询启动配置", () -> {
+        action(Startup, R.string.check_startup, () -> {
             Bundle configuration = ControlState.get(this).startupProfiles();
-            if (!"OK".equals(configuration.getString("code"))) return "上次配置提交结果未确认，请重新发布或停用。";
+            if (!"OK".equals(configuration.getString("code"))) return getString(R.string.startup_unconfirmed);
             StringBuilder text = new StringBuilder();
             for (StartupProfile p : profiles())
                 if (p.scriptId.equals(scriptInput))
-                    text.append("已安排：")
-                            .append(p.packageName)
-                            .append(" / ")
-                            .append(p.processName)
-                            .append("，版本 ")
-                            .append(p.generation)
-                            .append("，配置 ")
-                            .append(p.revision)
-                            .append("，")
-                            .append(p.stage)
+                    text.append(getString(
+                                    R.string.startup_scheduled,
+                                    p.packageName,
+                                    p.processName,
+                                    p.generation,
+                                    p.revision,
+                                    p.stage))
                             .append('\n');
-            return (text.length() == 0 ? "此脚本没有启动配置。" : text + "启动配置与当前会话分别确认；请用接管按钮查看在线版本。") + "\n待确认停止的目标实例："
-                    + configuration.getInt("pendingStops");
+            String summary = text.length() == 0
+                    ? getString(R.string.startup_missing)
+                    : text + getString(R.string.startup_session_hint);
+            return summary + "\n" + getString(R.string.pending_stop_count, configuration.getInt("pendingStops"));
         });
-        action(layout, "停用启动配置并停止脚本", () -> disableMatchingStartup(true));
-        action(layout, "接管目标已有脚本", () -> {
+        action(Startup, R.string.disable_startup, () -> disableMatchingStartup(true));
+        action(Session, R.string.take_over, () -> {
             Bundle query = selected();
             query.putString("scriptId", scriptInput);
             Bundle response = ControlState.get(this).route("current", query);
@@ -396,29 +338,28 @@ public final class ControlActivity extends Activity {
                 rememberLatest(response, response);
             return display(response);
         });
-        action(layout, "查询本次脚本状态", () -> {
+        action(Session, R.string.check_script, () -> {
             if (pending != null) {
                 Bundle query = new Bundle(pending);
                 Bundle response = ControlState.get(this).route("result", query);
                 acceptResponse(response, query);
                 return display(response);
             }
-            if (latest == null || latest.getString("sessionId") == null) return "没有本次部署的脚本";
+            if (latest == null || latest.getString("sessionId") == null) return getString(R.string.no_current_script);
             return display(ControlState.get(this).route("status", new Bundle(latest)));
         });
-        action(layout, "放弃等待（不会停止脚本）", () -> {
-            if (pending == null) return "没有未确认的请求。";
+        action(Session, R.string.stop_waiting, () -> {
+            if (pending == null) return getString(R.string.no_pending_request);
             clearPendingTracking();
-            return "已清除本地等待，原请求是否执行仍未知；没有停止任何脚本。请确认目标状态后再操作。";
+            return getString(R.string.waiting_cleared);
         });
-        action(layout, "查看 Native 能力", () -> {
+        action(Inspection, R.string.native_capabilities, () -> {
             Bundle response = ControlState.get(this).route("describe", selected());
             if (!"OK".equals(response.getString("code"))) return display(response);
-            return "LSP Native API："
-                    + (response.getInt("lspNativeApi") == 0 ? "按需加载，尚未初始化" : response.getInt("lspNativeApi"))
-                    + "\n原生模块使用 LSP 的 C/C++ 接口；更换原生库需要重启目标。";
+            int api = response.getInt("lspNativeApi");
+            return getString(R.string.native_info, api == 0 ? getString(R.string.native_lazy) : Integer.toString(api));
         });
-        action(layout, "读取目标日志", () -> {
+        action(Inspection, R.string.read_target_logs, () -> {
             Bundle query = selected();
             query.putInt("limit", 16);
             query.putLong("cursor", 0);
@@ -427,29 +368,33 @@ public final class ControlActivity extends Activity {
             StringBuilder lines = new StringBuilder();
             for (Bundle line : response.<Bundle>getParcelableArrayList("lines"))
                 lines.append(line.getString("text")).append('\n');
-            return lines.length() == 0 ? "暂无日志" : lines.toString();
+            return lines.length() == 0 ? getString(R.string.no_logs) : lines.toString();
         });
-        action(layout, "Java 框架热重载（此目标全部脚本）", () -> {
+        action(Reload, R.string.reload_all, () -> {
             Bundle response = ControlState.get(this).reloadFramework(selected().getString("instance"), new Bundle());
             reloadRequest = response.getString("request");
             return display(response);
         });
-        action(layout, "查询框架热重载结果", () -> {
-            if (reloadRequest == null) return "本页尚未发起热重载请求。";
+        action(Reload, R.string.check_reload, () -> {
+            if (reloadRequest == null) return getString(R.string.reload_not_requested);
             Bundle response = ControlState.get(this).reloadFrameworkResult(reloadRequest);
-            return display(response) + ("SUCCEEDED".equals(response.getString("code")) ? "\n请刷新目标并重新接管脚本。" : "");
+            return display(response)
+                    + ("SUCCEEDED".equals(response.getString("code"))
+                            ? "\n" + getString(R.string.refresh_takeover)
+                            : "");
         });
     }
 
     private String stopLatest(boolean disableFuture) throws Exception {
-        String disabled = disableFuture ? disableMatchingStartup() : "仅停止当前会话；已有启动配置仍然有效。";
+        String disabled = disableFuture ? disableMatchingStartup() : getString(R.string.stop_session_only);
         Bundle session = latest;
         if (pending != null) {
-            if (!"DEPLOY".equals(pending.getString("action"))) return "停止请求尚未确认，请先查询本次脚本状态。";
-            if (pending.getString("sessionId") == null) return "部署尚未返回会话身份，请先查询；此时不能把旧会话当作本次部署停止。";
+            if (!"DEPLOY".equals(pending.getString("action"))) return getString(R.string.stop_unconfirmed);
+            if (pending.getString("sessionId") == null) return getString(R.string.session_id_pending);
             session = new Bundle(pending);
         }
-        if (session == null || session.getString("sessionId") == null) return disabled + "\n没有本次部署的脚本";
+        if (session == null || session.getString("sessionId") == null)
+            return disabled + "\n" + getString(R.string.no_current_script);
         Bundle command = command(
                 "STOP", session.getString("instance"), session.getString("scriptId"), session.getLong("generation"));
         command.putString("sessionId", session.getString("sessionId"));
@@ -462,7 +407,7 @@ public final class ControlActivity extends Activity {
     }
 
     private String deploySelected(Bundle artifact) throws Exception {
-        if (pending != null) return "上次操作尚未确认，请先查询本次脚本状态；等待不表示未执行或已停止。";
+        if (pending != null) return getString(R.string.previous_action_pending);
         scriptId(scriptInput);
         Bundle target = startupMode && !terminateAfterDeploy ? selection : selected();
         String pkg = startupMode ? startupPackage() : target.getString("package");
@@ -489,12 +434,12 @@ public final class ControlActivity extends Activity {
             // Frozen targets can still accept a queued DEPLOY. Its identity is persisted as before;
             // activation admission rejects a stale/conflicting optimistic generation on the target.
         }
-        if (highWater == Long.MAX_VALUE) throw new IllegalStateException("脚本版本已达上限，请重启目标");
+        if (highWater == Long.MAX_VALUE) throw new IllegalStateException(getString(R.string.generation_limit));
         long generation = highWater + 1;
         if (!prefs.edit()
                 .putLong(key, generation)
                 .putString("selectedScriptId", scriptInput)
-                .commit()) throw new IllegalStateException("无法保存脚本版本");
+                .commit()) throw new IllegalStateException(getString(R.string.save_version_failed));
         if (startupMode) {
             Bundle configuration = startupCommand(pkg, process, generation, stageInput, artifact);
             if (terminateAfterDeploy) {
@@ -509,7 +454,7 @@ public final class ControlActivity extends Activity {
                 Bundle armed = ControlState.get(this)
                         .armStartup(startupCommand(p.packageName, p.processName, generation, p.stage, artifact));
                 if (!"ARMED".equals(armed.getString("code"))) return display(armed);
-                future = "下次启动版本已更新为 " + generation + "。\n当前实例：";
+                future = getString(R.string.startup_updated, generation);
             }
         Bundle command = command("DEPLOY", instance, scriptInput, generation);
         command.putAll(artifact);
@@ -526,7 +471,7 @@ public final class ControlActivity extends Activity {
     private String startupPackage() {
         String pkg = packageInput;
         if ((pkg == null || pkg.isEmpty()) && selection != null) pkg = selection.getString("package");
-        if (pkg == null || pkg.isEmpty()) throw new IllegalStateException("请填写目标包名，或选择在线目标");
+        if (pkg == null || pkg.isEmpty()) throw new IllegalStateException(getString(R.string.enter_package_or_target));
         return pkg;
     }
 
@@ -553,8 +498,9 @@ public final class ControlActivity extends Activity {
     private String disableMatchingStartup(boolean retry) throws Exception {
         List<StartupProfile> configured = profiles();
         if (configured.stream().noneMatch(p -> p.scriptId.equals(scriptInput))) {
-            if (!retry) return "没有启用的启动配置。";
-            if (selection == null && (packageInput == null || packageInput.isEmpty())) return "没有启用的启动配置。";
+            if (!retry) return getString(R.string.no_active_startup);
+            if (selection == null && (packageInput == null || packageInput.isEmpty()))
+                return getString(R.string.no_active_startup);
             return ControlState.get(this)
                     .disableStartup(startupPackage(), startupProcessName(), scriptInput)
                     .getString("message");
@@ -567,7 +513,7 @@ public final class ControlActivity extends Activity {
                                 .disableStartup(pkg, p.processName, scriptInput)
                                 .getString("message"))
                         .append('\n');
-        return text.length() == 0 ? "没有启用的启动配置。" : text.toString();
+        return text.length() == 0 ? getString(R.string.no_active_startup) : text.toString();
     }
 
     private void rememberPending(Bundle command) {
@@ -585,7 +531,7 @@ public final class ControlActivity extends Activity {
             edit.putString("pending.sessionId", command.getString("sessionId"));
         } else edit.remove("pending.sessionId");
         pending = copy;
-        if (!edit.commit()) throw new IllegalStateException("无法保存请求身份，尚未发送部署命令");
+        if (!edit.commit()) throw new IllegalStateException(getString(R.string.save_request_failed));
     }
 
     private void acceptResponse(Bundle response, Bundle command) {
@@ -598,7 +544,7 @@ public final class ControlActivity extends Activity {
             if (!command.getString("instance").equals(response.getString("instance"))
                     || !command.getString("scriptId").equals(response.getString("scriptId"))
                     || command.getLong("generation") != response.getLong("generation"))
-                throw new IllegalStateException("目标返回的待确认会话身份不匹配");
+                throw new IllegalStateException(getString(R.string.pending_session_mismatch));
             token(response.getString("sessionId"));
             if ("OK".equals(code) && "ACTIVE".equals(response.getString("state"))) rememberLatest(response, command);
             else if (pending != null && pending.getString("sessionId") == null) {
@@ -606,7 +552,7 @@ public final class ControlActivity extends Activity {
                 if (!storage()
                         .edit()
                         .putString("pending.sessionId", response.getString("sessionId"))
-                        .commit()) throw new IllegalStateException("已取得待确认会话，但无法保存身份");
+                        .commit()) throw new IllegalStateException(getString(R.string.save_pending_session_failed));
             }
         }
         // A broker timeout/offline response cannot prove whether the original command executed.
@@ -632,7 +578,7 @@ public final class ControlActivity extends Activity {
         var edit = storage().edit();
         for (String key : new String[] {"instance", "requestId", "scriptId", "action", "generation", "sessionId"})
             edit.remove("pending." + key);
-        if (!edit.commit()) throw new IllegalStateException("未能保存本地请求状态，请重新查询确认");
+        if (!edit.commit()) throw new IllegalStateException(getString(R.string.save_request_state_failed));
     }
 
     @Override
@@ -642,30 +588,28 @@ public final class ControlActivity extends Activity {
         if (request != OPEN_BUNDLE || result != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         if (!"content".equals(uri.getScheme())) {
-            output.setText("请选择系统文档提供的脚本文件。");
+            screen.setOutput(getString(R.string.select_script_file));
             return;
         }
         if (importing != null) {
-            output.setText("上次导入仍在收尾，请稍后重试；没有发送部署命令。");
+            screen.setOutput(getString(R.string.import_finishing));
             return;
         }
         ImportJob job = new ImportJob(getApplicationContext(), uri, this, ++uiEpoch);
         importing = job;
         setImportControls(true);
-        output.setText("正在上传所选脚本，尚未部署…");
+        screen.setOutput(getString(R.string.uploading_script));
         try {
             DocumentImport.execute(job);
         } catch (RejectedExecutionException busy) {
             importing = null;
             setImportControls(false);
-            output.setText("上一文档提供方仍未结束；请稍后重试或重启控制端。没有部署脚本。");
+            screen.setOutput(getString(R.string.provider_busy_no_deploy));
         }
     }
 
     private void setImportControls(boolean busy) {
-        for (int i = 0; i < controls.getChildCount(); i++)
-            controls.getChildAt(i).setEnabled(!busy);
-        cancelImport.setEnabled(busy);
+        screen.setImporting(busy);
     }
 
     /** Only the application context is strong. A blocked provider cannot retain a destroyed Activity. */
@@ -703,11 +647,12 @@ public final class ControlActivity extends Activity {
                 }
                 cancellation.check();
                 if (name == null || !name.toLowerCase(Locale.ROOT).endsWith(".dexs"))
-                    throw new IllegalArgumentException("请选择 .dexs 脚本产物");
-                if (name.length() > 200) throw new IllegalArgumentException("文件名过长");
+                    throw new IllegalArgumentException(application.getString(R.string.select_dexs));
+                if (name.length() > 200)
+                    throw new IllegalArgumentException(application.getString(R.string.filename_too_long));
                 AssetFileDescriptor asset =
                         application.getContentResolver().openAssetFileDescriptor(uri, "r", cancellation.signal);
-                if (asset == null) throw new IOException("无法读取所选文件");
+                if (asset == null) throw new IOException(application.getString(R.string.file_unreadable));
                 Bundle artifact;
                 try (InputStream input = PollingDocumentInputStream.take(asset, cancellation)) {
                     artifact = ControlState.get(application).stage(input);
@@ -717,11 +662,13 @@ public final class ControlActivity extends Activity {
                 ControlState.get(application).selectImportedBundle(artifact, name);
                 selected = artifact;
                 selectedName = name;
-                text = "已选择：" + name + "，" + artifact.getInt("size") + " 字节。请选择目标和脚本 ID，再点部署。";
+                int size = artifact.getInt("size");
+                text = application.getResources().getQuantityString(R.plurals.bundle_selected, size, name, size);
             } catch (Exception failure) {
                 text = cancellation.canceled()
-                        ? "文件导入已取消，没有部署脚本。"
-                        : "导入未完成：" + failure.getClass().getSimpleName();
+                        ? application.getString(R.string.import_canceled)
+                        : application.getString(
+                                R.string.import_failed, failure.getClass().getSimpleName());
             } finally {
                 cancellation.done();
             }
@@ -735,9 +682,11 @@ public final class ControlActivity extends Activity {
                     activity.importedArtifact = artifact;
                     activity.importedName = name;
                 }
-                if (activity.uiEpoch == uiEpoch && !activity.actionBusy) activity.output.setText(message);
-                activity.artifactInfo.setText(
-                        activity.importedArtifact == null ? "尚未选择外部 .dexs 脚本" : "所选脚本：" + activity.importedName);
+                if (activity.uiEpoch == uiEpoch && !activity.actionBusy) activity.screen.setOutput(message);
+                activity.screen.setArtifact(
+                        activity.importedArtifact == null
+                                ? activity.getString(R.string.no_bundle_selected)
+                                : activity.getString(R.string.selected_script, activity.importedName));
                 if (!activity.actionBusy) activity.setImportControls(false);
             });
         }
@@ -747,7 +696,7 @@ public final class ControlActivity extends Activity {
         if (!command.getString("instance").equals(response.getString("instance"))
                 || !command.getString("scriptId").equals(response.getString("scriptId"))
                 || command.getLong("generation") != response.getLong("generation"))
-            throw new IllegalStateException("目标返回的会话身份不匹配");
+            throw new IllegalStateException(getString(R.string.session_mismatch));
         token(response.getString("sessionId"));
         Bundle session = new Bundle();
         session.putString("instance", command.getString("instance"));
@@ -762,11 +711,11 @@ public final class ControlActivity extends Activity {
                 .putString("latest.scriptId", session.getString("scriptId"))
                 .putLong("latest.generation", session.getLong("generation"))
                 .putString("latest.sessionId", session.getString("sessionId"))
-                .commit()) throw new IllegalStateException("会话已更新，但无法保存；退出后可能需要重新确认状态");
+                .commit()) throw new IllegalStateException(getString(R.string.save_session_failed));
     }
 
     private Bundle selected() {
-        if (selection == null) throw new IllegalStateException("请先刷新并选择已就绪目标");
+        if (selection == null) throw new IllegalStateException(getString(R.string.select_target_first));
         return new Bundle(selection);
     }
 
@@ -775,36 +724,41 @@ public final class ControlActivity extends Activity {
         if (response.getBoolean("startupArmed")) {
             Bundle exit = new Bundle(response);
             exit.remove("startupArmed");
-            return "启动配置已发布，脚本版本 " + response.getLong("generation") + "，配置版本 " + response.getLong("revision") + "。\n"
-                    + display(exit);
+            return getString(R.string.startup_published, response.getLong("generation"), response.getLong("revision"))
+                    + "\n" + display(exit);
         }
-        if ("PROCESS_EXITED".equals(code))
-            return "已确认所选进程退出（PID " + response.getInt("pid") + "）。\n重新打开目标后加载启动配置；系统也可能自动拉起。其他进程需分别处理。";
+        if ("PROCESS_EXITED".equals(code)) return getString(R.string.process_exited, response.getInt("pid"));
         if ("EXIT_PENDING".equals(code) || "EXIT_UNCONFIRMED".equals(code)) return response.getString("message");
         if ("ARMED".equals(code))
-            return "已安排下次启动，脚本版本 " + response.getLong("generation") + "，配置版本 " + response.getLong("revision")
-                    + "。\n可用“结束所选进程”后重新打开目标，再刷新连接并接管已有脚本。";
-        if ("APPROVED".equals(code)) return "作用域已授权；尚未注入的目标需要重启后刷新。";
-        if ("DENIED".equals(code)) return "作用域申请未获批准。";
+            return getString(R.string.startup_armed, response.getLong("generation"), response.getLong("revision"));
+        if ("APPROVED".equals(code)) return getString(R.string.scope_granted);
+        if ("DENIED".equals(code)) return getString(R.string.scope_denied);
         if ("OK".equals(code)) {
-            if (!response.containsKey("state")) return "操作已完成。";
-            String text = "脚本状态：" + response.getString("state") + "，版本 " + response.getLong("generation")
-                    + "\n本代清理完成：" + (response.getBoolean("complete") ? "是" : "否")
-                    + "；待清理旧代：" + response.getInt("retiring");
+            if (!response.containsKey("state")) return getString(R.string.action_done);
+            String text = getString(
+                    R.string.script_state_detail,
+                    getString(R.string.script_state, response.getString("state")),
+                    response.getLong("generation"),
+                    getString(response.getBoolean("complete") ? R.string.yes : R.string.no),
+                    response.getInt("retiring"));
             if (response.getLong("failureCount") > 0)
-                text += "\n运行错误 " + response.getLong("failureCount") + " 次；最近阶段："
-                        + response.getString("failurePhase", "") + "\n" + response.getString("message", "");
+                text += "\n"
+                        + getString(
+                                R.string.script_failures,
+                                response.getLong("failureCount"),
+                                response.getString("failurePhase", ""),
+                                response.getString("message", ""));
             return text;
         }
-        if ("WAITING_FOR_TARGET".equals(code)) return "等待目标进程回应（可能处于后台冻结），尚未确认执行；目标恢复后请重新查询。";
-        if ("REVOKE_PENDING".equals(code)) return "作用域已移除，正在等待目标确认停止；不能据此认为资源已释放。";
-        if ("QUEUED".equals(code) || "RUNNING".equals(code)) return "目标仍在处理，尚未确认完成；请刷新状态。";
-        return "操作未完成：" + code + "\n" + response.getString("message", "");
+        if ("WAITING_FOR_TARGET".equals(code)) return getString(R.string.waiting_for_target);
+        if ("REVOKE_PENDING".equals(code)) return getString(R.string.revocation_pending);
+        if ("QUEUED".equals(code) || "RUNNING".equals(code)) return getString(R.string.target_busy);
+        return getString(R.string.action_incomplete, code, response.getString("message", ""));
     }
 
     private void rememberProcessExit(String instance) {
         if (!storage().edit().putString("processExitInstance", instance).commit())
-            throw new IllegalStateException("无法保存进程退出请求身份。");
+            throw new IllegalStateException(getString(R.string.save_exit_failed));
     }
 
     private Bundle await(Bundle command) throws Exception {
@@ -816,6 +770,16 @@ public final class ControlActivity extends Activity {
             result = state.route("result", command);
         }
         return result;
+    }
+
+    @Override
+    public void onSaveInstanceState(Bundle saved) {
+        saved.putString("targetPackage", screen.getPackageInput());
+        saved.putString("scriptId", screen.getScriptId());
+        saved.putString("startupProcess", screen.getProcess());
+        saved.putInt("deploymentMode", screen.getMode());
+        saved.putInt("startupStage", screen.getStage());
+        super.onSaveInstanceState(saved);
     }
 
     @Override

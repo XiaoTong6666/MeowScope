@@ -1,5 +1,7 @@
 package io.github.xiaotong6666.meowscope.bundle;
 
+import static io.github.xiaotong6666.meowscope.bundle.BuildMessages.message;
+
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -54,7 +56,7 @@ public final class NativeBundleWriter {
         StringBuilder manifest = new StringBuilder();
         for (var entry : entries.entrySet())
             if (entry.getValue()) manifest.append(entry.getKey()).append('\n');
-        if (manifest.length() == 0) throw new IOException("至少选择一个导出 native_init 的 LSP 原生入口库");
+        if (manifest.length() == 0) throw new IOException(message("native_entry_required"));
         if (manifest.length() > 4096) throw new IOException("Native entry manifest exceeds size limit");
         byte[] nativeManifest = manifest.toString().getBytes(StandardCharsets.US_ASCII);
         metadata.put("nativeFiles", descriptors).put("nativeInitSha256", BundleSigner.sha256Hex(nativeManifest));
@@ -64,13 +66,13 @@ public final class NativeBundleWriter {
         try (ZipOutputStream zip = new ZipOutputStream(new OutputStream() {
             @Override
             public void write(int value) throws IOException {
-                if (output.size() >= limit) throw new IOException("产物超过 8 MiB");
+                if (output.size() >= limit) throw new IOException(message("artifact_limit"));
                 output.write(value);
             }
 
             @Override
             public void write(byte[] bytes, int offset, int length) throws IOException {
-                if (length > limit - output.size()) throw new IOException("产物超过 8 MiB");
+                if (length > limit - output.size()) throw new IOException(message("artifact_limit"));
                 output.write(bytes, offset, length);
             }
         })) {
