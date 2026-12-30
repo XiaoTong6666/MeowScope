@@ -512,4 +512,6 @@
     <string name="compiler_plugin_size">The plugin APK must be between 1 byte and 384 MiB.</string>
     <string name="compiler_plugin_permission">Allow MeowScope to install this plugin in system settings, then import it again.</string>
     <string name="compiler_plugin_timeout">Plugin import timed out. Try a local APK file.</string>
+    <string name="editor_undo">Undo</string>
+    <string name="editor_redo">Redo</string>
 </resources>
