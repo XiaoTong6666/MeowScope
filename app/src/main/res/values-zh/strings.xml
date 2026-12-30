@@ -506,4 +506,6 @@
     <string name="compiler_plugin_size">插件 APK 大小必须在 1 字节到 384 MiB 之间。</string>
     <string name="compiler_plugin_permission">请在系统设置中允许 MeowScope 安装此插件，然后重新导入。</string>
     <string name="compiler_plugin_timeout">插件导入超时，请使用本地 APK 文件重试。</string>
+    <string name="editor_undo">撤销</string>
+    <string name="editor_redo">重做</string>
 </resources>

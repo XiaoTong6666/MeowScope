@@ -2,6 +2,7 @@ package io.github.xiaotong6666.meowscope.editor
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -377,12 +378,16 @@ internal class EditorScreen {
         val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
         var editor by remember { mutableStateOf<CodeEditor?>(null) }
         BackHandler(enabled = active, onBack = back)
-        Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Column(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface).safeDrawingPadding().imePadding()) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
                 TextButton(stringResource(android.R.string.ok), onClick = back)
                 Text(doc.language.label, modifier = Modifier.weight(1f))
-                TextButton("↶", onClick = { editor?.undo() })
-                TextButton("↷", onClick = { editor?.redo() })
+                TextButton(stringResource(R.string.editor_undo), onClick = { editor?.undo() })
+                TextButton(stringResource(R.string.editor_redo), onClick = { editor?.redo() })
                 BarButton(MiuixIcons.Symbol.Save, stringResource(R.string.save_source)) {
                     if (activity.save()) back()
                 }
@@ -393,6 +398,10 @@ internal class EditorScreen {
                 factory = { context ->
                     CodeEditor(context).apply {
                         if (dark) setColorScheme(SchemeDarcula())
+                        setTypefaceText(android.graphics.Typeface.MONOSPACE)
+                        setTextSize(15f)
+                        setWordwrap(true)
+                        setDisableSoftKbdIfHardKbdAvailable(false)
                         setEditorLanguage(ScriptLanguage())
                         setText(this@EditorScreen.source)
                         val position = text.indexer.getCharPosition(code.selection.start.coerceAtMost(text.length))
@@ -419,7 +428,7 @@ internal class EditorScreen {
         Card(modifier = modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
             Box {
                 Text(
-                    highlightCode(source, colors.primary, colors.onSurfaceVariantSummary, colors.secondary),
+                    highlightCode(source, colors.primary, colors.onSurfaceVariantSummary, if (colors.surface.luminance() < 0.5f) Color(0xFFA5D6A7) else Color(0xFF226636)),
                     style = MiuixTheme.textStyles.body2.copy(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 14.sp,
