@@ -69,6 +69,7 @@ internal fun MainPage(
     edit: (String) -> Unit,
     refresh: () -> Unit,
     control: (Boolean) -> Unit,
+    compilerPlugin: () -> Unit,
     mcp: () -> Unit,
 ) {
     var themeMenu by remember { mutableStateOf(false) }
@@ -113,6 +114,9 @@ internal fun MainPage(
 
             Tab.Settings -> {
                 AppearanceGroup { themeMenu = it }
+                Group(stringResource(R.string.build_tools)) {
+                    Destination(stringResource(R.string.compiler_plugin), summary = stringResource(R.string.compiler_plugin_entry), icon = MiuixIcons.Symbol.FilePackage, onClick = compilerPlugin)
+                }
                 Group(stringResource(R.string.services)) {
                     Destination(stringResource(R.string.mcp_title), summary = stringResource(R.string.mcp_summary), icon = MiuixIcons.Symbol.Link, modifier = Modifier.testTag("mcp"), onClick = mcp)
                 }

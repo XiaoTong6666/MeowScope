@@ -520,4 +520,7 @@
     <string name="editor_output">Output</string>
     <string name="editor_logs">Target process logs</string>
     <string name="editor_code">Code</string>
+    <string name="build_tools">Build tools</string>
+    <string name="plugin_status">Toolchain status</string>
+    <string name="plugin_install">Download and install</string>
 </resources>

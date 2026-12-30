@@ -149,6 +149,7 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
     }
 
     void cancelCompilation() {
+        runJob = null;
         manager.cancel(documentId);
         refresh();
     }
@@ -165,8 +166,12 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
                         ? prefs.getString("latest.instance", "")
                         : "");
         screen.setDocument(saved);
-        screen.setBusy(manager.busy());
-        screen.setCompiling(manager.owns(documentId));
+        var job = manager.snapshot(null);
+        boolean busy = job != null && !job.complete();
+        boolean own = busy && documentId.equals(job.documentId());
+        screen.setBusy(busy);
+        screen.setCompiling(own);
+        screen.setCanCancel(own && job.state() == CompilationManager.State.COMPILING);
         screen.setImporting(importing != null);
         screen.setProgress(manager.message(documentId));
         screen.setFailure(null);

@@ -1,6 +1,5 @@
 package io.github.xiaotong6666.meowscope.editor
 
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -85,13 +84,13 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.FilePackage
+import top.yukonga.miuix.kmp.icon.symbol.Pause
 import top.yukonga.miuix.kmp.icon.symbol.Play
 import top.yukonga.miuix.kmp.icon.symbol.Redo
 import top.yukonga.miuix.kmp.icon.symbol.Save
@@ -177,6 +176,7 @@ internal class EditorScreen {
         }
 
     var busy by mutableStateOf(false)
+    var canCancel by mutableStateOf(false)
     var compiling by mutableStateOf(false)
     var importing by mutableStateOf(false)
     var targetInstance by mutableStateOf("")
@@ -277,11 +277,6 @@ internal class EditorScreen {
                 failure = null
             }
             if (native) Caption(stringResource(R.string.native_source_hint), Modifier.padding(horizontal = 16.dp))
-            if (native) {
-                Action(stringResource(R.string.compiler_plugin), enabled = !busy && !importing) {
-                    activity.startActivity(Intent(activity, NativeCompilerPluginActivity::class.java))
-                }
-            }
             Caption(stringResource(R.string.source_language, doc.language.label), Modifier.padding(horizontal = 16.dp))
             CodePreview(
                 source,
@@ -294,10 +289,12 @@ internal class EditorScreen {
                 else -> stringResource(R.string.source_saved)
             }
             Caption(failure ?: listOf(state, progress).filter(String::isNotBlank).joinToString("\n"), Modifier.padding(horizontal = 16.dp).testTag("status"))
-            if (compiling) {
-                TextButton(stringResource(R.string.cancel_compile), modifier = Modifier.fillMaxWidth(), onClick = activity::cancelCompilation)
-            } else {
-                PrimaryButton(stringResource(R.string.save_compile), Modifier.fillMaxWidth(), !busy && !importing, activity::compile)
+            PrimaryButton(
+                stringResource(if (compiling) R.string.cancel_compile else R.string.save_compile),
+                Modifier.fillMaxWidth(),
+                canCancel || (!busy && !importing),
+            ) {
+                if (compiling) activity.cancelCompilation() else activity.compile()
             }
             if (!dirty) {
                 Diagnostics(doc.diagnostics) { line, column ->
@@ -441,7 +438,12 @@ internal class EditorScreen {
             }
         }
         fun run() {
-            if (!active || busy || importing) return
+            if (!active) return
+            if (compiling) {
+                if (canCancel) activity.cancelCompilation()
+                return
+            }
+            if (busy || importing) return
             showLogs = false
             activity.runBuild()
         }
@@ -461,8 +463,8 @@ internal class EditorScreen {
                         BarButton(MiuixIcons.Symbol.Undo, stringResource(R.string.editor_undo)) { editor?.undo() }
                         BarButton(MiuixIcons.Symbol.Redo, stringResource(R.string.editor_redo)) { editor?.redo() }
                         BarButton(MiuixIcons.Symbol.Save, stringResource(R.string.save_source)) { activity.save() }
-                        GlassIconButton(onClick = ::run, inheritTopBarMaterial = false, fill = if (busy || importing) colors.surfaceVariant else colors.primary) {
-                            Symbol(symbol = MiuixIcons.Symbol.Play, contentDescription = stringResource(R.string.editor_run), tint = colors.onPrimary, modifier = Modifier.size(24.dp))
+                        GlassIconButton(onClick = ::run, inheritTopBarMaterial = false, fill = if (canCancel || (!busy && !importing)) colors.primary else colors.surfaceVariant) {
+                            Symbol(symbol = if (compiling) MiuixIcons.Symbol.Pause else MiuixIcons.Symbol.Play, contentDescription = stringResource(if (compiling) R.string.cancel_compile else R.string.editor_run), tint = colors.onPrimary, modifier = Modifier.size(24.dp))
                         }
                     }
                 },
@@ -513,7 +515,6 @@ internal class EditorScreen {
                 },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             )
-            if (compiling) TextButton(stringResource(R.string.cancel_compile), onClick = activity::cancelCompilation)
             if (consoleOpen) {
                 val scroll = rememberScrollState()
                 LaunchedEffect(logs, output, showLogs) { scroll.scrollTo(if (showLogs) scroll.maxValue else 0) }
