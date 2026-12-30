@@ -103,6 +103,11 @@ public final class CompilerProcessHarness {
             var bundle = new DexsBundleReader().read(input, DexsBundleReader.LOCAL_FIXTURE);
             check(bundle.meta().entryPoint.equals(current.entry), "Wrong compiled entry");
         }
+        File orphan =
+                new File(context.getFilesDir(), "scripts-v1/" + document.id + "/artifact-" + "0".repeat(64) + ".dexs");
+        Files.write(orphan.toPath(), new byte[] {1});
+        library.load(document.id);
+        check(!orphan.exists(), "Orphan artifact was not pruned");
     }
 
     private void processes() throws Exception {
@@ -352,12 +357,17 @@ public final class CompilerProcessHarness {
         try {
             compiled(document);
             var built = library.load(document.id);
+            check(built.buildFingerprint.matches("[0-9a-f]{64}"), "Build fingerprint was not persisted");
             check(
                     built.revision.equals(BundleSigner.sha256Hex(
                             (built.entry + "\u0000" + built.source).getBytes(StandardCharsets.UTF_8))),
                     "Java revision format changed");
             File metadata = new File(context.getFilesDir(), "scripts-v1/" + document.id + "/script.json");
             JSONObject data = new JSONObject(new String(Files.readAllBytes(metadata.toPath()), StandardCharsets.UTF_8));
+            data.put("buildFingerprint", "0".repeat(64));
+            ScriptLibrary.writeAtomic(metadata, data.toString().getBytes(StandardCharsets.UTF_8));
+            check(!library.load(document.id).compiled(), "Changed build fingerprint remained compiled");
+            data.put("buildFingerprint", built.buildFingerprint);
             data.remove("language");
             ScriptLibrary.writeAtomic(metadata, data.toString().getBytes(StandardCharsets.UTF_8));
             var restored = library.load(document.id);

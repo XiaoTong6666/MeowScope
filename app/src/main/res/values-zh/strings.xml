@@ -115,6 +115,16 @@
     <string name="entry_class">入口完整类名</string>
     <string name="native_source_hint">单文件 C17 / C++17，支持 NDK 标准头文件和 lsp_native_api.h。导出 native_init 后会自动打包当前设备 ABI 的 .so。</string>
     <string name="source_language">%1$s 源码</string>
+    <string name="hook_template">Hook 插入模板</string>
+    <string name="hook_template_summary">预览类查找、前置和后置 Hook 示例</string>
+    <string name="hook_template_title">Hook 模板预览</string>
+    <string name="hook_template_preview_hint">只读预览，可选择文本或上下滑动；点击插入后加入当前源码。</string>
+    <string name="insert_hook_template">插入到源码</string>
+    <string name="hook_template_insert_failed">无法插入 Hook 模板：%1$s</string>
+    <string name="source_preview">源码预览</string>
+    <string name="source_preview_summary">只读语法着色视图，不弹出输入法</string>
+    <string name="source_preview_title">源码预览</string>
+    <string name="source_preview_hint">只读预览，可选择文本或上下滑动；返回编辑页后再修改源码。</string>
     <string name="unsaved_changes">有未保存的修改。</string>
     <string name="source_compiled">当前源码已编译。</string>
     <string name="source_saved">源码已保存，尚无匹配的编译产物。</string>
@@ -203,6 +213,7 @@
     <string name="reserved_library_name">此库名保留给当前 C/C++ 编译产物</string>
     <string name="library_check_failed">原生库校验失败：%1$s</string>
     <string name="compile_type_mismatch">编译结果类型不匹配</string>
+    <string name="compiler_changed">编译期间编译器输入发生变化，请重新编译。</string>
     <string name="compile_first">当前源码尚未编译成功，请回编辑页编译</string>
     <string name="artifact_check_failed">编译产物校验失败，请重新编译</string>
     <string name="invalid_artifact_record">无效的编译产物记录</string>

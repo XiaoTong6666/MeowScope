@@ -63,16 +63,22 @@ public final class ScriptCompiler {
         public final File nativeLibrary;
         public final List<Problem> problems;
         public final boolean canceled;
+        public final String buildFingerprint;
 
         Result(File artifact, List<Problem> problems, boolean canceled) {
-            this(artifact, null, problems, canceled);
+            this(artifact, null, problems, canceled, "");
         }
 
         Result(File artifact, File nativeLibrary, List<Problem> problems, boolean canceled) {
+            this(artifact, nativeLibrary, problems, canceled, "");
+        }
+
+        Result(File artifact, File nativeLibrary, List<Problem> problems, boolean canceled, String buildFingerprint) {
             this.artifact = artifact;
             this.nativeLibrary = nativeLibrary;
             this.problems = Collections.unmodifiableList(new ArrayList<>(problems));
             this.canceled = canceled;
+            this.buildFingerprint = buildFingerprint == null ? "" : buildFingerprint;
         }
 
         public boolean success() {
@@ -92,6 +98,7 @@ public final class ScriptCompiler {
                     .put("success", success())
                     .put("native", nativeLibrary != null)
                     .put("canceled", canceled)
+                    .put("buildFingerprint", buildFingerprint)
                     .put("problems", items);
             while (true) {
                 String text = data.toString();
@@ -119,11 +126,21 @@ public final class ScriptCompiler {
             }
             boolean nativeCode = data.optBoolean("native", false);
             if (nativeCode && !success) throw new IOException(message("native_reply"));
+            String buildFingerprint = data.optString("buildFingerprint", "");
+            if (!buildFingerprint.isEmpty() && !buildFingerprint.matches("[0-9a-f]{64}"))
+                throw new IOException(message("compiler_reply"));
             return new Result(
                     success ? new File(workspace, "script.dexs") : null,
                     nativeCode ? new File(workspace, "module.so") : null,
                     problems,
-                    canceled);
+                    canceled,
+                    buildFingerprint);
+        }
+
+        public Result withBuildFingerprint(String fingerprint) {
+            if (fingerprint == null || !fingerprint.matches("[0-9a-f]{64}"))
+                throw new IllegalArgumentException("Invalid build fingerprint");
+            return new Result(artifact, nativeLibrary, problems, canceled, fingerprint);
         }
     }
 

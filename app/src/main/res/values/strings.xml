@@ -117,6 +117,16 @@
     <string name="entry_class">Fully qualified entry class</string>
     <string name="native_source_hint">Use a single C17 or C++17 file with standard NDK headers and lsp_native_api.h. Export native_init to package the .so for this device’s ABI automatically.</string>
     <string name="source_language">%1$s source</string>
+    <string name="hook_template">Hook template</string>
+    <string name="hook_template_summary">Preview a Java/Kotlin lookup and before/after hook</string>
+    <string name="hook_template_title">Hook template preview</string>
+    <string name="hook_template_preview_hint">Read-only preview. Select text or scroll; use Insert to add it to the source.</string>
+    <string name="insert_hook_template">Insert into source</string>
+    <string name="hook_template_insert_failed">Could not insert the hook template. %1$s</string>
+    <string name="source_preview">Source preview</string>
+    <string name="source_preview_summary">Read-only syntax-highlighted view without the keyboard</string>
+    <string name="source_preview_title">Source preview</string>
+    <string name="source_preview_hint">Read-only preview. Select text or scroll; return to the editor to make changes.</string>
     <string name="unsaved_changes">You have unsaved changes.</string>
     <string name="source_compiled">This source has been compiled.</string>
     <string name="source_saved">Source saved. No matching build yet.</string>
@@ -207,6 +217,7 @@
     <string name="reserved_library_name">This name is reserved for the current C/C++ build</string>
     <string name="library_check_failed">Library verification failed for %1$s</string>
     <string name="compile_type_mismatch">Unexpected build output type</string>
+    <string name="compiler_changed">Compiler inputs changed while building. Compile again.</string>
     <string name="compile_first">Compile the current source in the editor first</string>
     <string name="artifact_check_failed">Build verification failed. Compile again</string>
     <string name="invalid_artifact_record">Invalid build record</string>

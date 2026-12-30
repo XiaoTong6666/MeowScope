@@ -54,6 +54,10 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
                 || !screen.getSource().equals(saved.source);
     }
 
+    String getSource() {
+        return screen.getSource();
+    }
+
     boolean save() {
         try {
             saved = ScriptLibrary.get(this)
@@ -87,6 +91,15 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
             refresh();
         } catch (Exception failure) {
             screen.setFailure(failure.getMessage());
+        }
+    }
+
+    void insertHookTemplate() {
+        try {
+            screen.setSource(ScriptLibrary.insertHookTemplate(screen.getSource(), saved.language));
+            screen.setFailure(null);
+        } catch (Exception failure) {
+            screen.setFailure(getString(R.string.hook_template_insert_failed, failure.getMessage()));
         }
     }
 
