@@ -496,7 +496,7 @@
     <string name="compiler_plugin_installed">Clang 插件 %1$s 已就绪</string>
     <string name="compiler_plugin_importing">正在读取并检查插件…</string>
     <string name="compiler_plugin_confirm">请在系统安装器中确认安装，然后返回查看状态。</string>
-    <string name="compiler_plugin_missing">请安装适用于当前设备的 Clang 插件 APK，安装后即可自动识别。</string>
+    <string name="compiler_plugin_missing">请前往设置 → 编译工具，安装当前设备适用的 Clang 插件。</string>
     <string name="compiler_plugin_disabled">Clang 插件已停用，请在系统应用设置中启用。</string>
     <string name="compiler_plugin_incomplete">缺少编译器可执行文件，请重新安装 Clang 插件。</string>
     <string name="compiler_plugin_invalid">请选择 MeowScope Clang 插件 APK。</string>
@@ -514,4 +514,7 @@
     <string name="editor_output">输出</string>
     <string name="editor_logs">目标进程日志</string>
     <string name="editor_code">代码</string>
+    <string name="build_tools">编译工具</string>
+    <string name="plugin_status">工具链状态</string>
+    <string name="plugin_install">下载与安装</string>
 </resources>

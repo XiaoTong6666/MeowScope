@@ -57,8 +57,10 @@ class NativeCompilerPluginActivity : ComponentActivity() {
         }
         setScopeContent {
             ScopePage(stringResource(R.string.compiler_plugin), onBack = { finish() }) {
-                Group(stringResource(R.string.compiler_plugin)) {
+                Group(stringResource(R.string.plugin_status)) {
                     BasicComponent(title = status, summary = stringResource(R.string.compiler_plugin_summary, Build.SUPPORTED_ABIS[0]))
+                }
+                Group(stringResource(R.string.plugin_install)) {
                     Action(stringResource(R.string.compiler_plugin_download), enabled = !busy) {
                         try {
                             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/XiaoTong6666/MeowScope/releases")))

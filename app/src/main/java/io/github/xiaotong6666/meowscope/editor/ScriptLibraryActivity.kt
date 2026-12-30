@@ -164,6 +164,7 @@ class ScriptLibraryActivity : ComponentActivity() {
                     edit = { edit(it) },
                     refresh = { revision++ },
                     control = { openControl(deployment = it) },
+                    compilerPlugin = { startActivity(Intent(this@ScriptLibraryActivity, NativeCompilerPluginActivity::class.java)) },
                     mcp = { startActivity(Intent(this@ScriptLibraryActivity, McpActivity::class.java)) },
                 )
             }
@@ -172,11 +173,6 @@ class ScriptLibraryActivity : ComponentActivity() {
                     val docs = library.documents.filter { it.language.nativeCode() == page.native }
                     LanguageGroup(page.native) { if (nav.backStack.last() == page) create(it) }
                     if (page.native) {
-                        Group(stringResource(R.string.compiler_plugin)) {
-                            Destination(stringResource(R.string.compiler_plugin), summary = stringResource(R.string.compiler_plugin_entry), icon = MiuixIcons.Symbol.FilePackage) {
-                                startActivity(Intent(this@ScriptLibraryActivity, NativeCompilerPluginActivity::class.java))
-                            }
-                        }
                         Group(stringResource(R.string.existing_libraries)) {
                             Destination(stringResource(R.string.prebuilt_dartplant), summary = stringResource(R.string.prebuilt_summary), icon = MiuixIcons.Symbol.FilePackage) {
                                 push(page, Page.Prebuilt)
