@@ -19,6 +19,7 @@ import org.json.*;
 /** Controller-private source library. Metadata replacement is atomic; build publication checks the source revision. */
 public final class ScriptLibrary {
     public static final String DEFAULT_ENTRY = "scripts.Main";
+    private static final String HOOK_TEMPLATE_MARKER = "// Insert a hook with the editor template.";
     private static final String JAVA_TEMPLATE = "package scripts;\n\n"
             + "import io.github.xiaotong6666.meowscope.scriptapi.*;\n\n"
             + "public final class Main implements DynamicScript {\n"
@@ -26,6 +27,7 @@ public final class ScriptLibrary {
             + "        context.log(\"Hello from \" + context.target().packageName());\n"
             + "        context.onClose(() -> context.log(\"Resources closed\"));\n"
             + "        // %s\n"
+            + "        " + HOOK_TEMPLATE_MARKER + "\n"
             + "    }\n\n"
             + "    @Override public void onStop(ScriptContext context) {\n"
             + "        context.log(\"Script stopped\");\n"
@@ -40,11 +42,36 @@ public final class ScriptLibrary {
                     context.log("Hello from ${context.target().packageName()}")
                     context.onClose { context.log("Resources closed") }
                     // %s
+                    // Insert a hook with the editor template.
                 }
 
                 override fun onStop(context: ScriptContext) {
                     context.log("Script stopped")
                 }
+            }
+            """;
+    private static final String JAVA_HOOK_TEMPLATE = """
+            MethodQuery query = MethodQuery.dex()
+                    .declaringClass("com.example.Target")
+                    .name("targetMethod")
+                    .build();
+            context.hookUnique(query, "example-hook", chain -> {
+                context.log("before args=" + chain.arguments());
+                Object result = chain.proceed();
+                context.log("after result=" + result);
+                return result;
+            });
+            """;
+    private static final String KOTLIN_HOOK_TEMPLATE = """
+            val query = MethodQuery.dex()
+                .declaringClass("com.example.Target")
+                .name("targetMethod")
+                .build()
+            context.hookUnique(query, "example-hook") { chain ->
+                context.log("before args=${chain.arguments()}")
+                val result = chain.proceed()
+                context.log("after result=$result")
+                result
             }
             """;
     private static ScriptLibrary singleton;
@@ -60,6 +87,24 @@ public final class ScriptLibrary {
     private ScriptLibrary(Context context) {
         this.context = context;
         root = new File(context.getFilesDir(), "scripts-v1");
+    }
+
+    public static String hookTemplate(ScriptCompiler.Language language) {
+        return language == ScriptCompiler.Language.KOTLIN ? KOTLIN_HOOK_TEMPLATE : JAVA_HOOK_TEMPLATE;
+    }
+
+    public static String insertHookTemplate(String source, ScriptCompiler.Language language) {
+        Objects.requireNonNull(source);
+        Objects.requireNonNull(language);
+        String snippet = hookTemplate(language).stripTrailing();
+        int marker = source.indexOf(HOOK_TEMPLATE_MARKER);
+        if (marker >= 0)
+            return source.substring(0, marker) + snippet + source.substring(marker + HOOK_TEMPLATE_MARKER.length());
+        int start = source.indexOf("onStart(");
+        int open = start < 0 ? -1 : source.indexOf('{', start);
+        if (open < 0) throw new IllegalArgumentException("Could not find the onStart method");
+        String indented = "        " + snippet.replace("\n", "\n        ");
+        return source.substring(0, open + 1) + "\n" + indented + "\n" + source.substring(open + 1);
     }
 
     public static final class NativeAttachment {
@@ -90,7 +135,7 @@ public final class ScriptLibrary {
     }
 
     public final class Document {
-        public final String id, title, entry, source, revision, builtRevision, artifact, artifactHash;
+        public final String id, title, entry, source, revision, builtRevision, buildFingerprint, artifact, artifactHash;
         private final String editRevision;
         public final String diagnostics;
         public final long modified;
@@ -148,6 +193,9 @@ public final class ScriptLibrary {
                     : BundleSigner.sha256Hex(identity.toString().getBytes(StandardCharsets.UTF_8));
             editRevision = BundleSigner.sha256Hex((title + "\u0000" + revision).getBytes(StandardCharsets.UTF_8));
             builtRevision = data.optString("builtRevision");
+            buildFingerprint = data.optString("buildFingerprint");
+            if (!buildFingerprint.isEmpty() && !buildFingerprint.matches("[0-9a-f]{64}"))
+                throw new IOException(context.getString(R.string.invalid_artifact_record));
             artifact = data.optString("artifact");
             artifactHash = data.optString("artifactHash");
             diagnostics = data.optString("diagnostics", "[]");
@@ -159,7 +207,12 @@ public final class ScriptLibrary {
         }
 
         public boolean compiled() {
-            return revision.equals(builtRevision) && !artifact.isEmpty();
+            String currentFingerprint = CompilerFingerprint.current(context, language);
+            return revision.equals(builtRevision)
+                    && !artifact.isEmpty()
+                    && !buildFingerprint.isEmpty()
+                    // A missing optional native plugin must not make an already published bundle undeployable.
+                    && (currentFingerprint.isEmpty() || buildFingerprint.equals(currentFingerprint));
         }
 
         /** Editing also protects the title; compiler publication does not change this identity. */
@@ -190,6 +243,7 @@ public final class ScriptLibrary {
                     .put("language", language.name())
                     .put("nativeLibraries", nativeJson())
                     .put("builtRevision", builtRevision)
+                    .put("buildFingerprint", buildFingerprint)
                     .put("artifact", artifact)
                     .put("artifactHash", artifactHash)
                     .put("diagnostics", diagnostics)
@@ -256,6 +310,7 @@ public final class ScriptLibrary {
             byte[] data = readBounded(context, input, 2 * 1024 * 1024);
             Document result = new Document(new JSONObject(new String(data, StandardCharsets.UTF_8)));
             if (!id.equals(result.id)) throw new IOException(context.getString(R.string.script_id_mismatch));
+            pruneOrphanArtifacts(result);
             return result;
         }
     }
@@ -338,6 +393,7 @@ public final class ScriptLibrary {
         data.put("modified", System.currentTimeMillis());
         if (!old.revision.equals(new Document(data).revision))
             data.put("builtRevision", "")
+                    .put("buildFingerprint", "")
                     .put("artifact", "")
                     .put("artifactHash", "")
                     .put("diagnostics", "[]");
@@ -428,6 +484,21 @@ public final class ScriptLibrary {
                     Files.deleteIfExists(file.toPath());
     }
 
+    private void pruneOrphanArtifacts(Document document) {
+        File[] files = directory(document.id).listFiles();
+        if (files == null) return;
+        for (File file : files) {
+            if (file.getName().matches("artifact-[0-9a-f]{64}\\.dexs")
+                    && !file.getName().equals(document.artifact)) {
+                try {
+                    Files.deleteIfExists(file.toPath());
+                } catch (IOException ignored) {
+                    // Cleanup is best effort; a read of valid metadata must remain available.
+                }
+            }
+        }
+    }
+
     private List<NativeLibraryFile> nativeLibraries(Document document) throws Exception {
         List<NativeLibraryFile> libraries = new ArrayList<>();
         for (NativeAttachment attachment : document.nativeLibraries) {
@@ -460,12 +531,16 @@ public final class ScriptLibrary {
         JSONObject data = current.json()
                 .put("diagnostics", diagnostics.toString())
                 .put("builtRevision", "")
+                .put("buildFingerprint", "")
                 .put("artifact", "")
                 .put("artifactHash", "");
         File published = null;
         if (result.success()) {
             if (current.language.nativeCode() != (result.nativeLibrary != null))
                 throw new IOException(context.getString(R.string.compile_type_mismatch));
+            String currentFingerprint = CompilerFingerprint.current(context, current.language);
+            if (result.buildFingerprint.isEmpty() || !result.buildFingerprint.equals(currentFingerprint))
+                throw new IOException(context.getString(R.string.compiler_changed));
             byte[] bytes;
             try (InputStream input = new FileInputStream(result.artifact)) {
                 bytes = readBounded(context, input, ScriptCompiler.MAX_OUTPUT_BYTES);
@@ -484,7 +559,10 @@ public final class ScriptLibrary {
             String digest = BundleSigner.sha256Hex(bytes), name = "artifact-" + digest + ".dexs";
             published = new File(directory(id), name);
             writeAtomic(published, bytes);
-            data.put("builtRevision", expectedRevision).put("artifact", name).put("artifactHash", digest);
+            data.put("builtRevision", expectedRevision)
+                    .put("buildFingerprint", result.buildFingerprint)
+                    .put("artifact", name)
+                    .put("artifactHash", digest);
         }
         Document updated = new Document(data);
         try {

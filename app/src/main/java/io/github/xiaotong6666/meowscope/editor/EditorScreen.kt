@@ -2,15 +2,20 @@ package io.github.xiaotong6666.meowscope.editor
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.maxLengthReject
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -23,12 +28,17 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.xiaotong6666.meowscope.R
@@ -51,6 +61,8 @@ import kotlinx.serialization.Serializable
 import org.json.JSONArray
 import org.json.JSONException
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -69,6 +81,33 @@ private sealed interface EditorPage : NavKey {
     @Serializable data object Code : EditorPage
 
     @Serializable data object Attachments : EditorPage
+
+    @Serializable data object HookTemplate : EditorPage
+
+    @Serializable data object SourcePreview : EditorPage
+}
+
+private val codeToken = Regex(
+    "//.*$|\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|'(?:\\\\.|[^'\\\\])*'|\\b(package|import|public|private|protected|final|class|interface|void|return|new|override|fun|val|var|object|companion|this)\\b",
+)
+
+private fun highlightCode(source: String, keywordColor: Color, commentColor: Color, stringColor: Color): AnnotatedString = buildAnnotatedString {
+    val lines = source.split('\n')
+    lines.forEachIndexed { index, line ->
+        var cursor = 0
+        codeToken.findAll(line).forEach { match ->
+            append(line.substring(cursor, match.range.first))
+            val color = when {
+                match.value.startsWith("//") -> commentColor
+                match.value.startsWith('"') || match.value.startsWith('\'') -> stringColor
+                else -> keywordColor
+            }
+            withStyle(SpanStyle(color = color)) { append(match.value) }
+            cursor = match.range.last + 1
+        }
+        append(line.substring(cursor))
+        if (index + 1 < lines.size) append('\n')
+    }
 }
 
 internal class EditorScreen {
@@ -104,13 +143,34 @@ internal class EditorScreen {
             } else {
                 NavDisplay(navController = nav, effects = remember(radius) { NavDisplayEffects(cornerClipRadius = radius, blockInputDuringTransition = true) }) {
                     entry<EditorPage.Code> {
-                        Editor(activity, saved, nav.backStack.last() == EditorPage.Code) {
-                            if (nav.backStack.last() == EditorPage.Code) nav.push(EditorPage.Attachments)
-                        }
+                        Editor(
+                            activity = activity,
+                            doc = saved,
+                            active = nav.backStack.last() == EditorPage.Code,
+                            openAttachments = {
+                                if (nav.backStack.last() == EditorPage.Code) nav.push(EditorPage.Attachments)
+                            },
+                            openHookTemplate = {
+                                if (nav.backStack.last() == EditorPage.Code) nav.push(EditorPage.HookTemplate)
+                            },
+                            openSourcePreview = {
+                                if (nav.backStack.last() == EditorPage.Code) nav.push(EditorPage.SourcePreview)
+                            },
+                        )
                     }
                     entry<EditorPage.Attachments> {
                         Attachments(activity, saved, nav.backStack.last() == EditorPage.Attachments) {
                             if (nav.backStack.last() == EditorPage.Attachments) nav.pop()
+                        }
+                    }
+                    entry<EditorPage.HookTemplate> {
+                        HookTemplatePreview(activity, saved, nav.backStack.last() == EditorPage.HookTemplate) {
+                            if (nav.backStack.last() == EditorPage.HookTemplate) nav.pop()
+                        }
+                    }
+                    entry<EditorPage.SourcePreview> {
+                        SourcePreview(activity, nav.backStack.last() == EditorPage.SourcePreview) {
+                            if (nav.backStack.last() == EditorPage.SourcePreview) nav.pop()
                         }
                     }
                 }
@@ -119,7 +179,14 @@ internal class EditorScreen {
     }
 
     @Composable
-    private fun Editor(activity: ScriptEditorActivity, doc: Document, active: Boolean, openAttachments: () -> Unit) {
+    private fun Editor(
+        activity: ScriptEditorActivity,
+        doc: Document,
+        active: Boolean,
+        openAttachments: () -> Unit,
+        openHookTemplate: () -> Unit,
+        openSourcePreview: () -> Unit,
+    ) {
         LaunchedEffect(code) {
             snapshotFlow { code.text.toString() }.drop(1).collect { failure = null }
         }
@@ -196,6 +263,18 @@ internal class EditorScreen {
                 Destination(stringResource(R.string.select_deploy_stop), enabled = !dirty && !importing, onClick = activity::deploy)
             }
             Group(stringResource(R.string.document)) {
+                if (!native) {
+                    Action(
+                        stringResource(R.string.hook_template),
+                        summary = stringResource(R.string.hook_template_summary),
+                        onClick = openHookTemplate,
+                    )
+                }
+                Action(
+                    stringResource(R.string.source_preview),
+                    summary = stringResource(R.string.source_preview_summary),
+                    onClick = openSourcePreview,
+                )
                 Action(stringResource(R.string.save_source)) { activity.save() }
                 Action(stringResource(R.string.reload_saved_source), Modifier.focusRequester(reload)) {
                     if (dirty) {
@@ -234,6 +313,67 @@ internal class EditorScreen {
             dismiss = { reread = false },
         )
         DeleteDialog(doc, deleting, { deleting = false }, activity::finish)
+    }
+
+    @Composable
+    private fun HookTemplatePreview(
+        activity: ScriptEditorActivity,
+        doc: Document,
+        active: Boolean,
+        back: () -> Unit,
+    ) {
+        val scroll = rememberScrollState()
+        ScopePage(stringResource(R.string.hook_template_title), onBack = back, active = active) {
+            Caption(
+                stringResource(R.string.hook_template_preview_hint),
+                Modifier.padding(horizontal = 16.dp),
+            )
+            CodePreview(
+                ScriptLibrary.hookTemplate(doc.language),
+                Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(scroll),
+            )
+            PrimaryButton(
+                stringResource(R.string.insert_hook_template),
+                Modifier.fillMaxWidth(),
+                onClick = {
+                    activity.insertHookTemplate()
+                    back()
+                },
+            )
+        }
+    }
+
+    @Composable
+    private fun SourcePreview(activity: ScriptEditorActivity, active: Boolean, back: () -> Unit) {
+        val scroll = rememberScrollState()
+        ScopePage(stringResource(R.string.source_preview_title), onBack = back, active = active) {
+            Caption(
+                stringResource(R.string.source_preview_hint),
+                Modifier.padding(horizontal = 16.dp),
+            )
+            CodePreview(
+                activity.getSource(),
+                Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(scroll),
+            )
+        }
+    }
+
+    @Composable
+    private fun CodePreview(source: String, modifier: Modifier = Modifier) {
+        val colors = MiuixTheme.colorScheme
+        Card(modifier = modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
+            SelectionContainer {
+                Text(
+                    highlightCode(source, colors.primary, colors.onSurfaceVariantSummary, colors.secondary),
+                    style = MiuixTheme.textStyles.body2.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                    ),
+                    color = colors.onSurface,
+                )
+            }
+        }
     }
 
     @Composable

@@ -201,7 +201,10 @@ public class KotlinCompilerTest {
         List<ScriptCompiler.Problem> problems = new ArrayList<>();
         for (int i = 0; i < 100; i++)
             problems.add(new ScriptCompiler.Problem("KOTLIN", "ERROR", i + 1, 2, "\u0001".repeat(4096)));
-        String serialized = new ScriptCompiler.Result(null, problems, false).serialize();
+        String fingerprint = "a".repeat(64);
+        String serialized = new ScriptCompiler.Result(null, problems, false)
+                .withBuildFingerprint(fingerprint)
+                .serialize();
         assertTrue(serialized.length() <= 256 * 1024);
         var restored = ScriptCompiler.Result.deserialize(serialized, temporary.newFolder());
         assertFalse(restored.success());
@@ -209,5 +212,6 @@ public class KotlinCompilerTest {
         assertTrue(restored.problems.size() < 100);
         assertEquals(1, restored.problems.get(0).line);
         assertEquals(problems.get(0).message, restored.problems.get(0).message);
+        assertEquals(fingerprint, restored.buildFingerprint);
     }
 }

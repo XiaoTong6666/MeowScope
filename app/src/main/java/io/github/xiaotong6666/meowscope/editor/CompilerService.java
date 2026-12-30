@@ -77,6 +77,7 @@ public final class CompilerService extends Service {
             File workspace = new File(getCacheDir(), "compiler-jobs/" + id);
             ClassLoader kotlin = null;
             File stdlib = null;
+            NativeCompilerPlugin plugin = null;
             if (language == ScriptCompiler.Language.KOTLIN) {
                 stdlib = library("kotlin-stdlib.jar");
                 File distribution = library("kotlin-compiler.zip");
@@ -90,7 +91,7 @@ public final class CompilerService extends Service {
             if (language.nativeCode()) {
                 if (android.os.Build.VERSION.SDK_INT < 29)
                     throw new IOException(getString(R.string.native_android_version));
-                NativeCompilerPlugin plugin = NativeCompilerPlugin.installed(this);
+                plugin = NativeCompilerPlugin.installed(this);
                 File distribution = library(plugin.context, "native-toolchain.zip");
                 File toolchain = NativeCompiler.unpack(
                         distribution, new File(getNoBackupFilesDir(), "native-toolchain-v1"), sha256(distribution));
@@ -120,6 +121,9 @@ public final class CompilerService extends Service {
                                 kotlin,
                                 workspace,
                                 () -> false);
+            if (result.success()) {
+                result = result.withBuildFingerprint(CompilerFingerprint.require(this, language, plugin));
+            }
             response = result.serialize();
         } catch (Throwable failure) {
             android.util.Log.e("meowscope-compiler", "Compiler process failed", failure);
