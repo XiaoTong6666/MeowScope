@@ -30,6 +30,7 @@ import io.github.xiaotong6666.meowscope.ui.ScopePage
 import io.github.xiaotong6666.meowscope.ui.setScopeContent
 import kotlinx.serialization.Serializable
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.FilePackage
@@ -74,7 +75,9 @@ internal class ControlScreen {
     var output by mutableStateOf("")
     var artifact by mutableStateOf("")
     var targets by mutableStateOf(emptyList<String>())
-    var selected by mutableIntStateOf(0)
+    var restoredInstance: String? = null
+    var selected by mutableIntStateOf(-1)
+    var offline by mutableStateOf(false)
     var mode by mutableIntStateOf(0)
     var stage by mutableIntStateOf(0)
     private val enabled get() = !busy && !importing
@@ -89,8 +92,14 @@ internal class ControlScreen {
             val nav = rememberNavController<ControlPage>(ControlPage.Overview)
             var initial by rememberSaveable { mutableStateOf(true) }
             LaunchedEffect(nav) {
-                if (initial && !deleted && activity.intent.getBooleanExtra("openDeployment", false)) {
-                    nav.push(ControlPage.Detail(ControlSection.Deployment))
+                if (initial && !deleted) {
+                    val section = ControlSection.entries.firstOrNull { it.name == activity.intent.getStringExtra("section") }
+                    if (section != null && section != ControlSection.Connection && actions.containsKey(section)) {
+                        nav.push(ControlPage.Detail(section))
+                    } else if (activity.intent.getBooleanExtra("openDeployment", false)) {
+                        nav.push(ControlPage.Detail(ControlSection.Deployment))
+                    }
+                    actions[ControlSection.Connection]?.firstOrNull()?.second?.run()
                 }
                 initial = false
             }
@@ -116,7 +125,8 @@ internal class ControlScreen {
                 }
                 entry<ControlPage.Detail>(swipeDismiss = swipe) { page ->
                     ScopePage(stringResource(page.section.title), onBack = { if (nav.backStack.last() == page) nav.pop() }, active = nav.backStack.last() == page) {
-                        Target()
+                        if (page.section == ControlSection.Scope || page.section == ControlSection.Startup || page.section == ControlSection.Inspection || (page.section == ControlSection.Deployment && mode != 0)) PackageField()
+                        if (page.section != ControlSection.Scope) Target()
                         when (page.section) {
                             ControlSection.Deployment -> {
                                 Group(stringResource(R.string.script_file)) {
@@ -134,7 +144,7 @@ internal class ControlScreen {
                                     }
                                 }
                                 if (mode != 0) ProcessName()
-                                Caption(stringResource(R.string.native_restart_hint), Modifier.padding(horizontal = 16.dp))
+                                if (mode != 0) Caption(stringResource(R.string.native_restart_hint), Modifier.padding(horizontal = 16.dp))
                             }
 
                             ControlSection.Startup -> {
@@ -161,7 +171,13 @@ internal class ControlScreen {
 
     @Composable
     private fun ScriptId(local: Boolean) {
-        Field(stringResource(R.string.script_id), "script-id", scriptId, enabled && !local) { scriptId = it }
+        if (local) {
+            Group(stringResource(R.string.script_id)) {
+                Text(scriptId, modifier = Modifier.padding(16.dp).testTag("script-id"))
+            }
+            return
+        }
+        Field(stringResource(R.string.script_id), "script-id", scriptId, enabled) { scriptId = it }
     }
 
     @Composable
@@ -171,13 +187,22 @@ internal class ControlScreen {
     }
 
     @Composable
-    private fun Target() {
+    private fun PackageField() {
         Field(stringResource(R.string.target_package), "target-package", packageInput, enabled) { packageInput = it }
+    }
+
+    @Composable
+    private fun Target() {
         Group(stringResource(R.string.connection)) {
+            if (offline) BasicComponent(title = stringResource(R.string.offline_target))
             if (targets.isEmpty()) {
                 BasicComponent(title = stringResource(R.string.no_ready_targets), summary = stringResource(R.string.refresh_targets_hint))
             } else {
-                Selector(stringResource(R.string.target_process), "target-picker", targets, selected) { selected = it }
+                Selector(stringResource(R.string.target_process), "target-picker", listOf(stringResource(R.string.select_target_first)) + targets, selected + 1) {
+                    selected = it - 1
+                    offline = false
+                    restoredInstance = null
+                }
             }
             Actions(ControlSection.Connection)
         }
@@ -186,7 +211,7 @@ internal class ControlScreen {
     @Composable
     private fun Actions(section: ControlSection) {
         actions[section]?.forEach { (title, run) ->
-            Action(stringResource(title), enabled = enabled, onClick = run::run)
+            Action(stringResource(title), enabled = enabled, destructive = title == R.string.end_process || title == R.string.remove_scope, onClick = run::run)
         }
     }
 

@@ -11,10 +11,29 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
+import io.github.rosemoe.sora.widget.CodeEditor
 
 /** Real Compose semantics used by the existing instrumentation runners. Call on the main thread. */
 @OptIn(ExperimentalComposeUiApi::class)
 object ComposeUi {
+    @JvmStatic
+    fun editor(activity: Activity): CodeEditor? {
+        fun find(view: View): CodeEditor? {
+            if (view is CodeEditor && !view.isReleased && view.isShown) return view
+            if (view is ViewGroup) {
+                for (i in 0 until view.childCount) find(view.getChildAt(i))?.let { return it }
+            }
+            return null
+        }
+        return find(activity.window.decorView)
+    }
+
+    @JvmStatic
+    fun replaceSource(activity: Activity, value: String) {
+        val content = checkNotNull(editor(activity)).text
+        content.replace(0, content.length, value)
+    }
+
     @JvmStatic
     fun nodes(activity: Activity): List<Node> = nodes(activity.window.decorView)
 
@@ -70,6 +89,7 @@ object ComposeUi {
         val labels: List<String> get() = config.getOrNull(SemanticsProperties.Text)?.map { it.text }.orEmpty()
         val descriptions: List<String> get() = config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
         val text: String get() = config.getOrNull(SemanticsProperties.EditableText)?.text ?: labels.joinToString("\n")
+        val isEditable: Boolean get() = config.contains(SemanticsActions.SetText)
         val isEnabled: Boolean get() = !config.contains(SemanticsProperties.Disabled)
         val clickable: Boolean get() = config.contains(SemanticsActions.OnClick)
         val isChecked: Boolean get() = config.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.On

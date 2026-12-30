@@ -3,6 +3,7 @@ package io.github.xiaotong6666.meowscope.editor
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.padding
@@ -14,11 +15,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -30,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import io.github.xiaotong6666.meowscope.R
 import io.github.xiaotong6666.meowscope.compiler.ScriptCompiler.Language
 import io.github.xiaotong6666.meowscope.control.ControlActivity
+import io.github.xiaotong6666.meowscope.control.ControlSection
 import io.github.xiaotong6666.meowscope.control.ControlState
 import io.github.xiaotong6666.meowscope.editor.ScriptLibrary.Document
 import io.github.xiaotong6666.meowscope.mcp.McpActivity
@@ -39,17 +38,14 @@ import io.github.xiaotong6666.meowscope.ui.ConfirmDialog
 import io.github.xiaotong6666.meowscope.ui.Destination
 import io.github.xiaotong6666.meowscope.ui.DialogAction
 import io.github.xiaotong6666.meowscope.ui.Group
-import io.github.xiaotong6666.meowscope.ui.LocalDialogFocus
 import io.github.xiaotong6666.meowscope.ui.ScopePage
 import io.github.xiaotong6666.meowscope.ui.setScopeContent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
-import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Document
 import top.yukonga.miuix.kmp.icon.symbol.FilePackage
 import top.yukonga.miuix.kmp.icon.symbol.Layers
@@ -60,7 +56,6 @@ import top.yukonga.miuix.kmp.nav.core.rememberNavController
 import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
 import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
 import top.yukonga.miuix.kmp.symbol.Symbol
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Serializable
 internal sealed interface Page : NavKey {
@@ -74,6 +69,12 @@ internal sealed interface Page : NavKey {
 
     @Serializable data object History : Page
 
+    @Serializable data object EditorPreferences : Page
+
+    @Serializable data object Storage : Page
+
+    @Serializable data object Licenses : Page
+
     @Serializable data object About : Page
 }
 
@@ -81,6 +82,9 @@ internal data class LibrarySnapshot(
     val documents: List<Document> = emptyList(),
     val records: Map<String, String> = emptyMap(),
     val error: String? = null,
+    val builds: Set<String> = emptySet(),
+    val deployments: Set<String> = emptySet(),
+    val loaded: Boolean = false,
 )
 
 class ScriptLibraryActivity : ComponentActivity() {
@@ -126,11 +130,12 @@ class ScriptLibraryActivity : ComponentActivity() {
         val swipe = if (LocalLayoutDirection.current == LayoutDirection.Rtl) NavSwipeDirection.RightToLeft else NavSwipeDirection.LeftToRight
         var library by remember { mutableStateOf(LibrarySnapshot()) }
         var framework by remember { mutableStateOf<Bundle?>(null) }
-        LaunchedEffect(revision, nav.backStack.last()) {
+        LaunchedEffect(revision) {
             library = withContext(Dispatchers.IO) {
                 try {
                     val files = ScriptLibrary.get(applicationContext)
-                    LibrarySnapshot(files.list(), files.deletedDeployments())
+                    val docs = files.list()
+                    LibrarySnapshot(docs, files.deletedDeployments(), builds = docs.filter { it.compiled() }.map { it.id }.toSet(), deployments = docs.filter { files.hasDeploymentRecord(it.id) }.map { it.id }.toSet(), loaded = true)
                 } catch (e: Exception) {
                     LibrarySnapshot(error = getString(R.string.library_read_failed, e.message))
                 }
@@ -139,7 +144,12 @@ class ScriptLibraryActivity : ComponentActivity() {
         LaunchedEffect(revision) {
             framework = withContext(Dispatchers.IO) {
                 try {
-                    ControlState.get(applicationContext).info()
+                    val state = ControlState.get(applicationContext)
+                    val info = state.info()
+                    if (info.getString("code") == "OK") {
+                        runCatching { state.inventory().getParcelableArrayList<Bundle>("targets") }.getOrNull()?.let { info.putParcelableArrayList("targets", it) }
+                    }
+                    info
                 } catch (_: Exception) {
                     Bundle.EMPTY
                 }
@@ -163,7 +173,8 @@ class ScriptLibraryActivity : ComponentActivity() {
                     navigate = { push(Page.Main, it) },
                     edit = { edit(it) },
                     refresh = { revision++ },
-                    control = { openControl(deployment = it) },
+                    control = { section -> openControl(section = section) },
+                    manage = { id -> openControl(id, section = ControlSection.Session) },
                     compilerPlugin = { startActivity(Intent(this@ScriptLibraryActivity, NativeCompilerPluginActivity::class.java)) },
                     mcp = { startActivity(Intent(this@ScriptLibraryActivity, McpActivity::class.java)) },
                 )
@@ -183,11 +194,10 @@ class ScriptLibraryActivity : ComponentActivity() {
                         if (docs.isEmpty()) BasicComponent(title = library.error ?: stringResource(if (page.native) R.string.no_modules else R.string.no_scripts))
                         docs.forEach { doc ->
                             key(doc.id) {
-                                DocumentRow(doc, onDelete = { revision++ }) { if (nav.backStack.last() == page) edit(doc.id) }
+                                DocumentRow(doc, doc.id in library.builds) { if (nav.backStack.last() == page) edit(doc.id) }
                             }
                         }
                     }
-                    if (library.records.isNotEmpty()) DestinationHistory { push(page, Page.History) }
                 }
             }
             entry<Page.New>(swipeDismiss = swipe) { page ->
@@ -208,6 +218,13 @@ class ScriptLibraryActivity : ComponentActivity() {
             }
             entry<Page.History>(swipeDismiss = swipe) { page ->
                 ScopePage(stringResource(R.string.deployment_history), onBack = { pop(page) }, active = nav.backStack.last() == page) {
+                    if (library.deployments.isNotEmpty()) {
+                        Group(stringResource(R.string.local_records)) {
+                            library.documents.filter { it.id in library.deployments }.forEach { doc ->
+                                Destination(doc.title, summary = doc.language.label) { openControl(doc.id, section = ControlSection.Session) }
+                            }
+                        }
+                    }
                     Group(stringResource(R.string.deleted_deployments)) {
                         if (library.records.isEmpty()) BasicComponent(title = stringResource(R.string.no_deployments))
                         library.records.forEach { (id, name) ->
@@ -217,13 +234,22 @@ class ScriptLibraryActivity : ComponentActivity() {
                     Caption(stringResource(R.string.deployment_history_hint), Modifier.padding(horizontal = 16.dp))
                 }
             }
+            entry<Page.EditorPreferences>(swipeDismiss = swipe) { page ->
+                ScopePage(stringResource(R.string.ui_editor), active = nav.backStack.last() == page, onBack = { pop(page) }) { EditorPreferences() }
+            }
+            entry<Page.Storage>(swipeDismiss = swipe) { page ->
+                ScopePage(stringResource(R.string.ui_cache), active = nav.backStack.last() == page, onBack = { pop(page) }) { StorageSettings() }
+            }
+            entry<Page.Licenses>(swipeDismiss = swipe) { page ->
+                ScopePage(stringResource(R.string.ui_licenses), active = nav.backStack.last() == page, onBack = { pop(page) }) { LicenseNotices() }
+            }
             entry<Page.About>(swipeDismiss = swipe) { page -> AboutPage(active = nav.backStack.last() == page) { pop(page) } }
         }
     }
 }
 
-internal fun Context.openControl(id: String? = null, deployment: Boolean = false) {
-    startActivity(Intent(this, ControlActivity::class.java).putExtra("openDeployment", deployment).apply { if (id != null) putExtra("documentId", id) })
+internal fun Context.openControl(id: String? = null, deployment: Boolean = false, section: ControlSection? = null) {
+    startActivity(Intent(this, ControlActivity::class.java).putExtra("section", section?.name).putExtra("openDeployment", deployment).apply { if (id != null) putExtra("documentId", id) })
 }
 
 @Composable
@@ -244,33 +270,14 @@ internal fun DestinationHistory(onClick: () -> Unit) {
 }
 
 @Composable
-internal fun DocumentRow(doc: Document, onDelete: (() -> Unit)? = null, onClick: () -> Unit) {
-    val description = "${doc.language.label} · " + stringResource(if (doc.compiled()) R.string.compiled else R.string.not_compiled)
-    if (onDelete == null) {
-        Destination(doc.title, summary = description, icon = MiuixIcons.Symbol.Document, modifier = Modifier.testTag("open-document:${doc.id}"), onClick = onClick)
-        return
+internal fun DocumentRow(doc: Document, compiled: Boolean, onClick: () -> Unit) {
+    val label = when {
+        compiled -> R.string.compiled
+        doc.diagnostics.contains("\"ERROR\"") -> R.string.ui_problems
+        else -> R.string.not_compiled
     }
-    val trigger = remember { FocusRequester() }
-    val focus = LocalDialogFocus.current
-    var deleting by remember { mutableStateOf(false) }
-    BasicComponent(
-        title = doc.title,
-        summary = description,
-        modifier = Modifier.testTag("open-document:${doc.id}"),
-        onClick = onClick,
-        endActions = {
-            IconButton(
-                modifier = Modifier.focusRequester(trigger).testTag("delete-document:${doc.id}"),
-                onClick = {
-                    focus.rememberTrigger(trigger)
-                    deleting = true
-                },
-            ) {
-                Symbol(MiuixIcons.Symbol.Delete, stringResource(R.string.delete_script_named, doc.title), Modifier.size(24.dp), tint = MiuixTheme.colorScheme.error)
-            }
-        },
-    )
-    DeleteDialog(doc, deleting, { deleting = false }, onDelete)
+    val time = DateUtils.getRelativeTimeSpanString(doc.modified, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+    Destination(doc.title, summary = "${doc.language.label} · ${stringResource(label)} · $time", icon = if (doc.language.nativeCode()) MiuixIcons.Symbol.Layers else MiuixIcons.Symbol.Document, modifier = Modifier.testTag("open-document:${doc.id}"), onClick = onClick)
 }
 
 @Composable

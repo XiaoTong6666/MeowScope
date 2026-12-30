@@ -37,9 +37,13 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
                     saved.language.nativeCode() ? R.string.native_editor_title : R.string.script_editor_title,
                     saved.language.label));
             manager = CompilationManager.get(this);
+            screen.setDocument(saved);
             screen.setName(state == null ? saved.title : state.getString("title", saved.title));
             screen.setEntry(state == null ? saved.entry : state.getString("entry", saved.entry));
             screen.setSource(state == null ? saved.source : state.getString("source", saved.source));
+            run = new androidx.lifecycle.ViewModelProvider(this).get(RunState.class);
+            screen.restore(state);
+            observeRun();
             ready = true;
             refresh();
         } catch (Exception failure) {
@@ -59,11 +63,22 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
             saved = ScriptLibrary.get(this)
                     .save(documentId, screen.getName(), screen.getEntry().trim(), screen.getSource(), editRevision);
             editRevision = saved.editRevision();
+            screen.saved();
             refresh();
             return true;
         } catch (Exception failure) {
             screen.setFailure(getString(R.string.save_failed, failure.getMessage()));
             return false;
+        }
+    }
+
+    void duplicate() {
+        if (!save()) return;
+        try {
+            var copy = ScriptLibrary.get(this).duplicate(saved);
+            startActivity(new Intent(this, ScriptEditorActivity.class).putExtra("documentId", copy.id));
+        } catch (Exception error) {
+            screen.setFailure(error.getMessage());
         }
     }
 
@@ -91,16 +106,37 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
         return super.onKeyDown(keyCode, event);
     }
 
-    private String runJob, runInstance;
-    private static final int RUN_BUILD = 3105;
+    public static final class RunState extends androidx.lifecycle.ViewModel {
+        CompletableFuture<String> result;
+        String job, instance;
+        long buildStarted;
+    }
+
+    private RunState run;
+
+    private void observeRun() {
+        var pending = run.result;
+        if (pending == null) return;
+        screen.setDeploying(true);
+        screen.setOutput(getString(R.string.processing));
+        pending.thenAcceptAsync(
+                message -> {
+                    if (isDestroyed() || run.result != pending) return;
+                    run.result = null;
+                    screen.setDeploying(false);
+                    screen.setOutput(message);
+                },
+                IMPORT_UI::post);
+    }
 
     void runBuild() {
-        if (manager.busy() || importing != null || runJob != null || !save()) return;
-        screen.setConsoleOpen(true);
+        if (run.result != null || manager.busy() || importing != null || run.job != null || !save()) return;
+        screen.setPanel(1);
         screen.setOutput("");
-        runInstance = screen.getTargetInstance();
+        run.instance = screen.getTargetInstance();
         try {
-            runJob = manager.compile(saved).jobId();
+            run.job = manager.compile(saved).jobId();
+            run.buildStarted = SystemClock.elapsedRealtime();
             refresh();
         } catch (Exception error) {
             screen.setFailure(error.getMessage());
@@ -108,31 +144,38 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
     }
 
     private void finishBuild() {
-        if (runJob == null) return;
-        var job = manager.snapshot(runJob);
+        if (run.job == null) return;
+        var job = manager.snapshot(run.job);
         if (!job.complete()) return;
-        runJob = null;
+        run.job = null;
         if (job.state() != CompilationManager.State.SUCCEEDED) return;
         if (dirty() || !saved.revision.equals(job.revision()) || !saved.compiled()) {
             screen.setOutput(getString(R.string.run_changed));
             return;
         }
-        if (runInstance.isEmpty() || !runInstance.equals(screen.getTargetInstance())) {
+        if (run.instance.isEmpty() || !run.instance.equals(screen.getTargetInstance())) {
             screen.setOutput(getString(R.string.run_select));
             return;
         }
-        startActivityForResult(
-                new Intent(this, ControlActivity.class)
-                        .putExtra("documentId", documentId)
-                        .putExtra("runInstance", runInstance)
-                        .putExtra("runHash", saved.artifactHash),
-                RUN_BUILD);
+        var context = getApplicationContext();
+        String id = documentId, instance = run.instance, hash = saved.artifactHash;
+        run.result = CompletableFuture.supplyAsync(() -> {
+            try {
+                return new io.github.xiaotong6666.meowscope.control.Deployment(context, id)
+                        .runEditorBuild(instance, hash);
+            } catch (Exception error) {
+                return error.getMessage() == null ? error.toString() : error.getMessage();
+            }
+        });
+        observeRun();
     }
 
     void compile() {
         if (!save()) return;
         try {
+            screen.setOutput("");
             manager.compile(saved);
+            run.buildStarted = SystemClock.elapsedRealtime();
             refresh();
         } catch (Exception failure) {
             screen.setFailure(failure.getMessage());
@@ -149,7 +192,7 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
     }
 
     void cancelCompilation() {
-        runJob = null;
+        run.job = null;
         manager.cancel(documentId);
         refresh();
     }
@@ -169,11 +212,23 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
         var job = manager.snapshot(null);
         boolean busy = job != null && !job.complete();
         boolean own = busy && documentId.equals(job.documentId());
+        if (run.buildStarted != 0 && !own) {
+            screen.setBuildTime(SystemClock.elapsedRealtime() - run.buildStarted);
+            run.buildStarted = 0;
+        }
         screen.setBusy(busy);
         screen.setCompiling(own);
         screen.setCanCancel(own && job.state() == CompilationManager.State.COMPILING);
         screen.setImporting(importing != null);
         screen.setProgress(manager.message(documentId));
+        if (job != null
+                && documentId.equals(job.documentId())
+                && job.complete()
+                && job.state() == CompilationManager.State.FAILED
+                && !job.jobId().equals(screen.getLastFailure())) {
+            screen.setLastFailure(job.jobId());
+            screen.setPanel(saved.diagnostics.equals("[]") ? 1 : 0);
+        }
         screen.setFailure(null);
     }
 
@@ -237,13 +292,6 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == RUN_BUILD) {
-            screen.setOutput(
-                    result == RESULT_OK && data != null
-                            ? data.getStringExtra("output")
-                            : getString(R.string.previous_unconfirmed));
-            return;
-        }
         if (request != OPEN_NATIVE || result != RESULT_OK || data == null || data.getData() == null) return;
         if (importing != null) return;
         Uri uri = data.getData();
@@ -359,6 +407,7 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
     public void onStart() {
         super.onStart();
         if (ready) {
+            screen.setForeground(true);
             manager.listen(this);
             changed();
         }
@@ -366,7 +415,8 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
 
     @Override
     public void onStop() {
-        runJob = null;
+        screen.setForeground(false);
+        if (run != null && !isChangingConfigurations()) run.job = null;
         if (manager != null) manager.unlisten(this);
         super.onStop();
     }
@@ -374,6 +424,7 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
     @Override
     public void onSaveInstanceState(Bundle state) {
         if (ready) {
+            screen.saveState(state);
             state.putString("title", screen.getName());
             state.putString("entry", screen.getEntry());
             state.putString("source", screen.getSource());

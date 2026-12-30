@@ -4,7 +4,6 @@ import android.os.Bundle;
 import androidx.activity.ComponentActivity;
 import io.github.xiaotong6666.meowscope.R;
 import io.github.xiaotong6666.meowscope.protocol.ControlProtocol;
-import java.util.ArrayList;
 import java.util.concurrent.*;
 
 /** Cursor is scoped to an immutable target startup instance; errors never consume it. */
@@ -36,45 +35,14 @@ public final class TargetLogsActivity extends ComponentActivity {
 
     private void read() {
         screen.setBusy(true);
-        Bundle query = new Bundle();
-        query.putString("instance", instance);
-        query.putLong("cursor", cursor);
-        query.putInt("limit", 32);
         worker.execute(() -> {
-            Bundle response;
-            try {
-                response = ControlState.get(getApplicationContext()).route("logs", query);
-            } catch (Exception failure) {
-                response = new Bundle();
-                response.putString("code", "ERROR");
-                response.putString("message", failure.getMessage());
-            }
-            Bundle result = response;
+            TargetLogPage page = TargetLogPage.read(getApplicationContext(), instance, cursor);
             runOnUiThread(() -> {
                 if (destroyed) return;
                 screen.setBusy(false);
-                if (!"OK".equals(result.getString("code"))) {
-                    screen.setStatus(getString(
-                            R.string.logs_read_failed, result.getString("code"), result.getString("message", "")));
-                    return;
-                }
-                StringBuilder text = new StringBuilder(screen.getLines());
-                if (result.getBoolean("gap"))
-                    text.append('\n').append(getString(R.string.logs_gap)).append('\n');
-                ArrayList<Bundle> entries = result.getParcelableArrayList("lines");
-                if (entries != null)
-                    for (Bundle line : entries) {
-                        text.append(line.getLong("sequence"))
-                                .append("  ")
-                                .append(line.getString("text"))
-                                .append('\n');
-                        cursor = line.getLong("sequence");
-                    }
-                if (text.length() > 48000)
-                    text.delete(0, text.length() - 48000).insert(0, getString(R.string.logs_limit) + "\n");
-                screen.setLines(text.toString());
-                screen.setStatus(
-                        getString(R.string.logs_progress, cursor, result.getLong("oldest"), result.getLong("latest")));
+                screen.setStatus(page.status());
+                cursor = page.cursor();
+                screen.setLines(page.append(this, screen.getLines()));
             });
         });
     }

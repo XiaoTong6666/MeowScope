@@ -370,6 +370,33 @@ public final class ScriptLibrary {
         return doc;
     }
 
+    synchronized Document duplicate(Document original) throws Exception {
+        Document current = load(original.id);
+        current.requireEditRevision(original.editRevision());
+        if (list().size() >= 32) throw new IOException(context.getString(R.string.library_full));
+        String id = UUID.randomUUID().toString();
+        String title = context.getString(
+                R.string.ui_copy_name, current.title.substring(0, Math.min(70, current.title.length())));
+        Document copy = new Document(new JSONObject()
+                .put("id", id)
+                .put("title", title)
+                .put("entry", current.entry)
+                .put("language", current.language.name())
+                .put("source", current.source)
+                .put("nativeLibraries", current.nativeJson())
+                .put("modified", System.currentTimeMillis()));
+        try {
+            Files.createDirectories(directory(id).toPath());
+            for (NativeLibraryFile library : nativeLibraries(current))
+                writeAtomic(nativeFile(id, library.sha256), library.bytes());
+            write(copy);
+            return copy;
+        } catch (Exception failure) {
+            deleteTree(directory(id).toPath());
+            throw failure;
+        }
+    }
+
     public synchronized Document save(String id, String title, String entry, String source) throws Exception {
         return save(id, title, entry, source, null);
     }

@@ -88,6 +88,17 @@ public final class CompilationManager {
         listeners.remove(listener);
     }
 
+    List<File> cacheDirectories() {
+        return List.of(
+                new File(context.getNoBackupFilesDir(), "compiler-v2"),
+                new File(context.getNoBackupFilesDir(), "native-toolchain-v1"));
+    }
+
+    synchronized void clearCache() throws IOException {
+        if (active != null) throw new IOException(context.getString(R.string.compiler_busy));
+        for (File directory : cacheDirectories()) ScriptLibrary.deleteTree(directory.toPath());
+    }
+
     public synchronized boolean busy() {
         return active != null;
     }
