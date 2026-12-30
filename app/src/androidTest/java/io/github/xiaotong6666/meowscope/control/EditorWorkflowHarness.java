@@ -249,10 +249,12 @@ final class EditorWorkflowHarness {
     }
 
     private void openDeletedDeployment(String id, String title) throws Exception {
-        libraryPage(false);
-        navigation().tap(activity, context.getString(R.string.deleted_deployments));
+        launch(ScriptLibraryActivity.class, null);
+        navigation().tap(activity, context.getString(R.string.tab_run));
+        navigation().tap(activity, context.getString(R.string.deployment_history));
         var monitor = instrumentation.addMonitor(ControlActivity.class.getName(), null, false);
         try {
+            navigation().awaitTag(activity, "deployment-record:" + id);
             main(() -> {
                 var record = ComposeUi.tag(activity, "deployment-record:" + id);
                 check(record != null && record.isEnabled(), "Deleted deployment is not reachable from the library");
@@ -273,7 +275,7 @@ final class EditorWorkflowHarness {
         main(() -> {
             var identity = edit("script-id");
             check(
-                    !identity.isEnabled() && library.scriptId(id).contentEquals(identity.getText()),
+                    !identity.isEditable() && library.scriptId(id).equals(identity.getText()),
                     "Deleted deployment can switch to another script");
             for (var button : views())
                 if (button.getClickable())
@@ -284,11 +286,11 @@ final class EditorWorkflowHarness {
             return null;
         });
         controlClick(context.getString(R.string.check_exit));
-        check(main(() -> !edit("script-id").isEnabled()), "Completing a query unlocked the script identity");
+        check(main(() -> !edit("script-id").isEditable()), "Completing a query unlocked the script identity");
     }
 
     private void deleteAndOpenControls(ScriptLibrary.Document document) throws Exception {
-        libraryPage(document.language.nativeCode());
+        libraryPage();
         deleteFromLibrary(document.id);
         answerDelete(document, context.getString(R.string.delete_local_files));
         check(!new File(context.getFilesDir(), "scripts-v1/" + document.id).exists(), "Source was retained");
@@ -296,24 +298,25 @@ final class EditorWorkflowHarness {
         selectTarget();
     }
 
-    private void libraryPage(boolean nativeCode) throws Exception {
+    private void libraryPage() throws Exception {
         launch(ScriptLibraryActivity.class, null);
-        navigation().settle();
-        if (nativeCode) {
-            navigation().tap(activity, context.getString(R.string.tab_configuration));
-            navigation().tap(activity, context.getString(R.string.native_modules));
-        } else navigation().tap(activity, context.getString(R.string.library));
+        navigation().tap(activity, context.getString(R.string.tab_configuration));
     }
 
     private void deleteFromLibrary(String id) throws Exception {
-        // Floating windows on some OEMs can retain focus when am start brings our task forward.
         shell("am task focus " + activity.getTaskId());
-        main(() -> {
-            var delete = ComposeUi.tag(activity, "delete-document:" + id);
-            check(delete != null && delete.isEnabled(), "Missing visible delete action");
-            check(delete.performClick(), "Delete action was not handled");
-            return null;
-        });
+        if (activity instanceof ScriptLibraryActivity) {
+            var monitor = instrumentation.addMonitor(ScriptEditorActivity.class.getName(), null, false);
+            try {
+                navigation().tag(activity, "open-document:" + id);
+                activity = instrumentation.waitForMonitorWithTimeout(monitor, 7000);
+                check(activity != null, "Project details did not open");
+            } finally {
+                instrumentation.removeMonitor(monitor);
+            }
+        }
+        navigation().tap(activity, context.getString(R.string.ui_more));
+        navigation().tag(activity, "delete-document:" + id);
     }
 
     private static boolean containsText(android.view.accessibility.AccessibilityNodeInfo node, String text) {
@@ -385,7 +388,7 @@ final class EditorWorkflowHarness {
                     compiler.compile(document);
                     compiled(document.id);
                 }
-                libraryPage(language.nativeCode());
+                libraryPage();
                 deleteFromLibrary(document.id);
                 answerDelete(document, context.getString(R.string.cancel));
                 check(library.load(document.id).revision.equals(document.revision), "Cancel deleted or changed source");
@@ -395,8 +398,9 @@ final class EditorWorkflowHarness {
                         !new File(context.getFilesDir(), "scripts-v1/" + document.id).exists(),
                         "Deleted document retained source, artifact or attachments");
                 String id = document.id;
+                libraryPage();
                 check(
-                        main(() -> ComposeUi.tag(activity, "delete-document:" + id) == null),
+                        main(() -> ComposeUi.tag(activity, "open-document:" + id) == null),
                         "Deleted row remained visible");
                 var late = ScriptCompiler.Result.deserialize(
                         "{\"success\":false,\"canceled\":false,\"problems\":[]}", context.getCacheDir());
@@ -412,10 +416,12 @@ final class EditorWorkflowHarness {
 
             var compiling = library.create(ScriptCompiler.Language.KOTLIN);
             created.add(compiling.id);
-            libraryPage(false);
+            libraryPage();
             launch(ScriptEditorActivity.class, compiling.id);
+            checkDraftRecreation();
+            navigation().tap(activity, context.getString(R.string.back));
             compiler.compile(compiling);
-            click(context.getString(R.string.delete_script));
+            deleteFromLibrary(compiling.id);
             check(
                     containsText(deletionDialog(compiling), context.getString(R.string.delete_cancels_compile)),
                     "Compile cancellation missing from confirmation");
@@ -433,7 +439,7 @@ final class EditorWorkflowHarness {
             created.add(unconfirmed.id);
             library.rememberDeployment(unconfirmed.id);
             check(sessions(unconfirmed.id).getAll().isEmpty(), "First deployment already has a remote identity");
-            libraryPage(false);
+            libraryPage();
             deleteFromLibrary(unconfirmed.id);
             answerDelete(unconfirmed, context.getString(R.string.delete_local_files));
             check(
@@ -458,7 +464,7 @@ final class EditorWorkflowHarness {
                     .putString("latest.instance", UUID.randomUUID().toString())
                     .putLong("latest.generation", 3)
                     .commit();
-            libraryPage(false);
+            libraryPage();
             deleteFromLibrary(deployed.id);
             check(
                     containsText(deletionDialog(deployed), context.getString(R.string.delete_keeps_deployment)),
@@ -475,7 +481,7 @@ final class EditorWorkflowHarness {
                 instrumentation.removeMonitor(monitor);
             }
             check(library.load(deployed.id).revision.equals(deployed.revision), "Managing deployment deleted source");
-            libraryPage(false);
+            libraryPage();
             deleteFromLibrary(deployed.id);
             answerDelete(deployed, context.getString(R.string.delete_local_files));
             check(
@@ -509,9 +515,7 @@ final class EditorWorkflowHarness {
             check(proof.getInt("pid", 0) != android.os.Process.myPid(), "Controller was not restarted after deletion");
             check(!new File(context.getFilesDir(), "scripts-v1/" + id).exists(), "Restart recreated deleted source");
             openDeletedDeployment(id, proof.getString("title", ""));
-            var field = ControlActivity.class.getDeclaredField("latest");
-            field.setAccessible(true);
-            Bundle restored = main(() -> (Bundle) field.get(activity));
+            Bundle restored = main(() -> new Deployment(activity, id).latest);
             check(restored != null && restored.getLong("generation") == 3, "Deleted deployment generation lost");
             for (String key : new String[] {"scriptId", "sessionId", "instance"})
                 check(
@@ -591,7 +595,8 @@ final class EditorWorkflowHarness {
             prior.edit().clear().commit();
         }
         check(value().equals("MEOWSCOPE_DEPLOYMENT_TARGETx"), "Baseline");
-        libraryPage(false);
+        launch(ScriptLibraryActivity.class, null);
+        navigation().tag(activity, "new-script");
         var monitor = instrumentation.addMonitor(ScriptEditorActivity.class.getName(), null, false);
         try {
             click(context.getString(R.string.create_script, language.label));
@@ -602,17 +607,24 @@ final class EditorWorkflowHarness {
             instrumentation.removeMonitor(monitor);
         }
         String id = activity.getIntent().getStringExtra("documentId");
+        click(context.getString(R.string.ui_properties));
         main(() -> {
             edit("title").setText("EDITOR device acceptance");
-            edit("source").setText(source(1));
+            return null;
+        });
+        click(context.getString(R.string.save_source));
+        navigation().openEditor(activity);
+        main(() -> {
+            ComposeUi.replaceSource(activity, source(1));
             return null;
         });
         click(context.getString(R.string.save_source));
         check(library.load(id).source.equals(source(1)), "Widget save lost source");
         check(library.load(id).language == language, "Wrong persisted source language");
         launch(ScriptEditorActivity.class, id);
-        check(main(() -> edit("source").getText().toString().equals(source(1))), "Reopen lost source");
-        click(context.getString(R.string.save_compile));
+        navigation().openEditor(activity);
+        check(main(() -> ComposeUi.editor(activity).getText().toString().equals(source(1))), "Reopen lost source");
+        compileInEditor();
         compiled(id);
         deploy(id, 1);
         check(
@@ -623,6 +635,11 @@ final class EditorWorkflowHarness {
                         .putString("revision", library.load(id).revision)
                         .commit(),
                 "Persist acceptance identity");
+    }
+
+    private void compileInEditor() throws Exception {
+        navigation().tap(activity, context.getString(R.string.ui_tools));
+        navigation().tap(activity, context.getString(R.string.ui_compile));
     }
 
     private void lifecycle() throws Exception {
@@ -652,27 +669,34 @@ final class EditorWorkflowHarness {
                     "Stale compile not explained: " + compiler.message(doc.id));
             // Activity recreation preserves unsaved text while a compile remains application-owned.
             launch(ScriptEditorActivity.class, doc.id);
-            main(() -> {
-                edit("source").append("// unsaved rotation\n");
-                return null;
-            });
-            var monitor = instrumentation.addMonitor(ScriptEditorActivity.class.getName(), null, false);
-            try {
-                main(() -> {
-                    activity.recreate();
-                    return null;
-                });
-                activity = instrumentation.waitForMonitorWithTimeout(monitor, 7000);
-                check(activity != null, "Editor recreation failed");
-                instrumentation.waitForIdleSync();
-                check(
-                        main(() -> edit("source").getText().toString().endsWith("// unsaved rotation\n")),
-                        "Unsaved draft lost on recreation");
-            } finally {
-                instrumentation.removeMonitor(monitor);
-            }
+            checkDraftRecreation();
         } finally {
             library.delete(doc.id);
+        }
+    }
+
+    private void checkDraftRecreation() throws Exception {
+        navigation().openEditor(activity);
+        main(() -> {
+            ComposeUi.replaceSource(activity, ComposeUi.editor(activity).getText() + "// unsaved rotation\n");
+            ComposeUi.editor(activity).setSelection(1, 0);
+            return null;
+        });
+        var monitor = instrumentation.addMonitor(ScriptEditorActivity.class.getName(), null, false);
+        try {
+            main(() -> {
+                activity.recreate();
+                return null;
+            });
+            activity = instrumentation.waitForMonitorWithTimeout(monitor, 7000);
+            check(activity != null, "Editor recreation failed");
+            navigation().settle();
+            check(main(() -> ComposeUi.editor(activity).getCursor().getLeftLine() == 1), "Cursor lost on recreation");
+            check(
+                    main(() -> ComposeUi.editor(activity).getText().toString().endsWith("// unsaved rotation\n")),
+                    "Unsaved draft lost on recreation");
+        } finally {
+            instrumentation.removeMonitor(monitor);
         }
     }
 
@@ -688,15 +712,16 @@ final class EditorWorkflowHarness {
         controls(id);
         awaitStatus("ACTIVE");
         launch(ScriptEditorActivity.class, id);
+        navigation().openEditor(activity);
         main(() -> {
-            edit("source")
-                    .setText(
-                            language == ScriptCompiler.Language.JAVA
-                                    ? "package scripts;\npublic class Main {\n void broken() { int x = ; }\n}\n"
-                                    : "package scripts\nclass Main {\n val broken: Int = \"wrong\"\n}\n");
+            ComposeUi.replaceSource(
+                    activity,
+                    language == ScriptCompiler.Language.JAVA
+                            ? "package scripts;\npublic class Main {\n void broken() { int x = ; }\n}\n"
+                            : "package scripts\nclass Main {\n val broken: Int = \"wrong\"\n}\n");
             return null;
         });
-        click(context.getString(R.string.save_compile));
+        compileInEditor();
         drain(id);
         var failed = library.load(id);
         check(!failed.compiled(), "Failed source retains deployable binary");
@@ -720,13 +745,17 @@ final class EditorWorkflowHarness {
         navigation().settle();
         main(() -> {
             check(
-                    edit("source").getSelectionStart()
-                            >= edit("source")
+                    ComposeUi.editor(activity).getCursor().getLeft()
+                            >= ComposeUi.editor(activity)
                                     .getText()
                                     .toString()
                                     .indexOf(
                                             "\n",
-                                            edit("source").getText().toString().indexOf("\n") + 1),
+                                            ComposeUi.editor(activity)
+                                                            .getText()
+                                                            .toString()
+                                                            .indexOf("\n")
+                                                    + 1),
                     "Diagnostic did not locate source");
             return null;
         });
@@ -735,11 +764,12 @@ final class EditorWorkflowHarness {
         check(visible().contains(context.getString(R.string.compile_first)), "Stale artifact not refused");
         check(value().equals("phone-v1{MEOWSCOPE_DEPLOYMENT_TARGETx}"), "Compile failure changed running hook");
         launch(ScriptEditorActivity.class, id);
+        navigation().openEditor(activity);
         main(() -> {
-            edit("source").setText(source(2));
+            ComposeUi.replaceSource(activity, source(2));
             return null;
         });
-        click(context.getString(R.string.save_compile));
+        compileInEditor();
         compiled(id);
         deploy(id, 2);
         check(
@@ -986,10 +1016,10 @@ final class EditorWorkflowHarness {
         launch(ScriptLibraryActivity.class, null);
         check(!visible().contains("DartPlant"), "DartPlant remains a top-level entry");
         navigation().tap(activity, context.getString(R.string.tab_configuration));
-        navigation().tap(activity, context.getString(R.string.native_modules));
         check(
                 visible().contains(context.getString(R.string.prebuilt_dartplant)),
                 "Missing secondary native import entry");
+        navigation().tap(activity, context.getString(R.string.new_script));
         var monitor = instrumentation.addMonitor(ScriptEditorActivity.class.getName(), null, false);
         try {
             click(context.getString(R.string.create_module, language.label));
@@ -1002,11 +1032,12 @@ final class EditorWorkflowHarness {
         var document = library.load(id);
         try {
             check(document.language == language, "Wrong native source language");
+            navigation().openEditor(activity);
             main(() -> {
-                ComposeUi.tag(activity, "source").setText(compiledNativeSource());
+                ComposeUi.replaceSource(activity, compiledNativeSource());
                 return null;
             });
-            click(context.getString(R.string.save_compile));
+            compileInEditor();
             compiled(id);
             try (InputStream input = library.openCompiled(id)) {
                 var libraries = new DexsBundleReader()

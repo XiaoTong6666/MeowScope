@@ -347,7 +347,8 @@ public final class McpHarness {
                         instrumentation.removeMonitor(editorMonitor);
                     }
                     localSource = library.load(editingId).source + "\n// unsaved UI change\n";
-                    instrumentation.runOnMainSync(() -> editorSource().setText(localSource));
+                    new UiNavigation(instrumentation).openEditor(editor);
+                    instrumentation.runOnMainSync(() -> ComposeUi.replaceSource(editor, localSource));
                     new UiNavigation(instrumentation).settle();
                     publish(ready, "editor-open", source);
                 } else if ("verify-editor".equals(action)) {
@@ -355,7 +356,8 @@ public final class McpHarness {
                     instrumentation.runOnMainSync(() -> {
                         editor.changed();
                         check(
-                                localSource.contentEquals(editorSource().getText()),
+                                localSource.contentEquals(
+                                        ComposeUi.editor(editor).getText()),
                                 "Remote refresh overwrote UI buffer");
                         check(
                                 button(editor.getWindow().getDecorView(), context.getString(R.string.save_source))
@@ -368,19 +370,15 @@ public final class McpHarness {
                     new UiNavigation(instrumentation).settle();
                     instrumentation.runOnMainSync(() -> {
                         // Match the external content, then explicitly reload its saved edit identity.
-                        editorSource().setText(remote.source);
+                        ComposeUi.replaceSource(editor, remote.source);
                     });
-                    new UiNavigation(instrumentation).settle();
-                    instrumentation.runOnMainSync(() -> {
-                        check(
-                                button(
-                                                editor.getWindow().getDecorView(),
-                                                context.getString(R.string.reload_saved_source))
-                                        .performClick(),
-                                "Reload click failed");
-                    });
-                    new UiNavigation(instrumentation).settle();
-                    instrumentation.runOnMainSync(() -> editorSource().append("\n// saved UI change\n"));
+                    var navigation = new UiNavigation(instrumentation);
+                    navigation.tap(editor, context.getString(R.string.back));
+                    navigation.tap(editor, context.getString(R.string.ui_more));
+                    navigation.tap(editor, context.getString(R.string.reload_saved_source));
+                    navigation.openEditor(editor);
+                    instrumentation.runOnMainSync(() -> ComposeUi.replaceSource(
+                            editor, ComposeUi.editor(editor).getText() + "\n// saved UI change\n"));
                     new UiNavigation(instrumentation).settle();
                     instrumentation.runOnMainSync(() -> {
                         check(
@@ -499,10 +497,6 @@ public final class McpHarness {
             output.failWrite(stream);
             throw failure;
         }
-    }
-
-    private ComposeUi.Node editorSource() {
-        return ComposeUi.tag(editor, "source");
     }
 
     private static ComposeUi.Node button(View view, String text) {

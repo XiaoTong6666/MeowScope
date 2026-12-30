@@ -70,8 +70,9 @@ import top.yukonga.miuix.kmp.glass.rememberGlassNavigationRailState
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.AppSettings
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.Folder
 import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
-import top.yukonga.miuix.kmp.icon.symbol.NotesFill
+import top.yukonga.miuix.kmp.icon.symbol.Play
 import top.yukonga.miuix.kmp.symbol.Symbol
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.symbol.toImageVector
@@ -85,7 +86,8 @@ import top.yukonga.miuix.kmp.utils.springAnimateToPage
 
 internal enum class Tab(@StringRes val label: Int, val symbol: VariableSymbol) {
     Home(R.string.tab_home, MiuixIcons.Symbol.HomeScreen),
-    Configuration(R.string.tab_configuration, MiuixIcons.Symbol.NotesFill),
+    Projects(R.string.tab_configuration, MiuixIcons.Symbol.Folder),
+    Run(R.string.tab_run, MiuixIcons.Symbol.Play),
     Settings(R.string.tab_settings, MiuixIcons.Symbol.AppSettings),
 }
 
@@ -140,7 +142,7 @@ internal fun MainPager(
     active: Boolean,
     popupOpen: Boolean,
     actions: @Composable RowScope.(Tab) -> Unit,
-    content: @Composable ColumnScope.(Tab) -> Unit,
+    content: @Composable ColumnScope.(Tab, (Tab) -> Unit) -> Unit,
 ) {
     val pager = rememberPagerState { Tab.entries.size }
     val scope = rememberCoroutineScope()
@@ -223,7 +225,7 @@ internal fun MainPager(
                     outerPadding = bottom,
                     rail = if (wide) rail else null,
                     actions = { actions(tab) },
-                ) { content(tab) }
+                ) { content(tab) { select(it.ordinal) } }
             }
         }
         if (wide) {

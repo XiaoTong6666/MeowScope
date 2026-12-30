@@ -3,7 +3,6 @@ package io.github.xiaotong6666.meowscope.control;
 import static io.github.xiaotong6666.meowscope.control.ControlSection.*;
 import static io.github.xiaotong6666.meowscope.protocol.ControlProtocol.*;
 
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetFileDescriptor;
@@ -28,27 +27,15 @@ import java.util.concurrent.*;
 public final class ControlActivity extends ComponentActivity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ControlScreen screen = new ControlScreen();
-    private String scriptInput;
+    private Deployment deployment;
     private String documentId;
     private String reloadRequest;
     private ScriptLibrary.Document document;
 
-    private android.content.SharedPreferences storage() {
-        return documentId == null
-                ? getSharedPreferences("ui-control", 0)
-                : ScriptLibrary.get(this).deploymentState(documentId);
-    }
-
-    private Bundle importedArtifact, pending;
+    private Bundle importedArtifact;
     private String importedName;
     private static final int OPEN_BUNDLE = 3103;
-    private boolean startupMode, terminateAfterDeploy;
-    private String processInput;
-    private StartupProfile.Stage stageInput;
     private final List<Bundle> targets = new ArrayList<>();
-    private Bundle latest;
-    private Bundle selection;
-    private String packageInput;
     private boolean destroyed, actionBusy;
     private long uiEpoch;
     private ImportJob importing;
@@ -63,16 +50,17 @@ public final class ControlActivity extends ComponentActivity {
             if (actionBusy || screen.getImporting()) return;
             actionBusy = true;
             uiEpoch++;
-            packageInput = screen.getPackageInput().trim();
-            scriptInput = documentId == null
+            deployment.packageInput = screen.getPackageInput().trim();
+            deployment.scriptInput = documentId == null
                     ? screen.getScriptId().trim()
                     : ScriptLibrary.get(this).scriptId(documentId);
             int position = screen.getSelected();
-            selection = position >= 0 && position < targets.size() ? new Bundle(targets.get(position)) : null;
-            startupMode = screen.getMode() != 0;
-            terminateAfterDeploy = screen.getMode() == 2;
-            processInput = screen.getProcess().trim();
-            stageInput =
+            deployment.selection =
+                    position >= 0 && position < targets.size() ? new Bundle(targets.get(position)) : null;
+            deployment.startupMode = screen.getMode() != 0;
+            deployment.terminateAfterDeploy = screen.getMode() == 2;
+            deployment.processInput = screen.getProcess().trim();
+            deployment.stageInput =
                     screen.getStage() == 1 ? StartupProfile.Stage.PACKAGE_LOADED : StartupProfile.Stage.PACKAGE_READY;
             // One UI operation at a time. The view snapshot belongs to this operation until its worker returns.
             screen.setBusy(true);
@@ -119,8 +107,17 @@ public final class ControlActivity extends ComponentActivity {
                 return;
             }
         }
-        var storage = storage();
-        restoreState(storage);
+        deployment = new Deployment(getApplicationContext(), documentId);
+        var storage = deployment.storage();
+        if (storage.contains("import.file")) {
+            importedArtifact = new Bundle();
+            importedArtifact.putString("file", storage.getString("import.file", null));
+            importedArtifact.putString("sha256", storage.getString("import.sha256", null));
+            importedArtifact.putInt("size", storage.getInt("import.size", 0));
+            importedArtifact.putInt("sdk", 1);
+            importedName = storage.getString("import.name", getString(R.string.selected_bundle));
+        }
+
         screen.setScriptId(
                 documentId == null
                         ? storage.getString("selectedScriptId", "deployment")
@@ -128,31 +125,8 @@ public final class ControlActivity extends ComponentActivity {
         if (documentId != null) setTitle(documentTitle);
         if (document != null && (document.language.nativeCode() || !document.nativeLibraries.isEmpty()))
             screen.setMode(1);
-        if (document != null
-                && getIntent().hasExtra("runInstance")
-                && new ComponentName(this, io.github.xiaotong6666.meowscope.editor.ScriptEditorActivity.class)
-                        .equals(getCallingActivity())) {
-            if (saved != null) {
-                finish();
-                return;
-            }
-            setContentView(new ProgressBar(this));
-            worker.execute(() -> {
-                String output;
-                try {
-                    output = runEditorBuild();
-                } catch (Exception e) {
-                    output = e.getMessage() == null ? e.toString() : e.getMessage();
-                }
-                String result = output;
-                runOnUiThread(() -> {
-                    if (destroyed) return;
-                    setResult(RESULT_OK, new Intent().putExtra("output", result));
-                    finish();
-                });
-            });
-            return;
-        }
+        screen.setRestoredInstance(
+                saved == null ? storage.getString("latest.instance", null) : saved.getString("selectedInstance"));
         addTargetActions();
         addScriptActions();
         screen.setArtifact(
@@ -198,11 +172,11 @@ public final class ControlActivity extends ComponentActivity {
     }
 
     void openObservation() {
-        if (latest == null) {
+        if (deployment.latest == null) {
             screen.setOutput(getString(R.string.select_session_first));
             return;
         }
-        startActivity(new Intent(this, ObservationActivity.class).putExtras(new Bundle(latest)));
+        startActivity(new Intent(this, ObservationActivity.class).putExtras(new Bundle(deployment.latest)));
     }
 
     void openLogs() {
@@ -217,33 +191,11 @@ public final class ControlActivity extends ComponentActivity {
                 .putExtra("process", target.getString("process")));
     }
 
-    private void restoreState(android.content.SharedPreferences storage) {
-        if (storage.contains("latest.sessionId")
-                && storage.contains("latest.instance")
-                && storage.contains("latest.scriptId")
-                && storage.contains("latest.generation")) {
-            latest = new Bundle();
-            latest.putString("sessionId", storage.getString("latest.sessionId", null));
-            latest.putString("instance", storage.getString("latest.instance", null));
-            latest.putString("scriptId", storage.getString("latest.scriptId", null));
-            latest.putLong("generation", storage.getLong("latest.generation", 0));
-        }
-        if (storage.contains("import.file")) {
-            importedArtifact = new Bundle();
-            importedArtifact.putString("file", storage.getString("import.file", null));
-            importedArtifact.putString("sha256", storage.getString("import.sha256", null));
-            importedArtifact.putInt("size", storage.getInt("import.size", 0));
-            importedArtifact.putInt("sdk", 1);
-            importedName = storage.getString("import.name", getString(R.string.selected_bundle));
-        }
-        if (storage.contains("pending.requestId")) {
-            pending = new Bundle();
-            for (String key : new String[] {"instance", "requestId", "scriptId", "action"})
-                pending.putString(key, storage.getString("pending." + key, null));
-            pending.putLong("generation", storage.getLong("pending.generation", 0));
-            if (storage.contains("pending.sessionId"))
-                pending.putString("sessionId", storage.getString("pending.sessionId", null));
-        }
+    private String selectedInstance() {
+        int position = screen.getSelected();
+        return position >= 0 && position < targets.size()
+                ? targets.get(position).getString("instance")
+                : screen.getRestoredInstance();
     }
 
     private void addTargetActions() {
@@ -254,6 +206,7 @@ public final class ControlActivity extends ComponentActivity {
             ArrayList<Bundle> list = inventory.getParcelableArrayList("targets");
             runOnUiThread(() -> {
                 if (destroyed) return;
+                String previous = selectedInstance();
                 targets.clear();
                 targets.addAll(list);
                 List<String> labels = new ArrayList<>();
@@ -261,17 +214,22 @@ public final class ControlActivity extends ComponentActivity {
                     labels.add(b.getString("process") + " / " + b.getInt("pid")
                             + (b.containsKey("role") ? " / " + b.getString("role") : ""));
                 screen.setTargets(labels);
-                screen.setSelected(0);
+                int index = -1;
+                for (int i = 0; i < targets.size(); i++)
+                    if (targets.get(i).getString("instance").equals(previous)) index = i;
+                screen.setSelected(index);
+                screen.setOffline(previous != null && index < 0);
+                screen.setRestoredInstance(previous);
             });
             return getString(
                     R.string.connection_details, info.getInt("api"), info.getStringArrayList("scope"), list.size());
         });
         action(Scope, R.string.request_scope, () -> {
-            Bundle request = ControlState.get(this).requestScope(packageInput);
-            if (request.getString("requestId") == null) return display(request);
+            Bundle request = ControlState.get(this).requestScope(deployment.packageInput);
+            if (request.getString("requestId") == null) return deployment.display(request);
             for (int i = 0; i < 100; i++) {
                 Bundle result = ControlState.get(this).scopeResult(request.getString("requestId"));
-                if (!"PENDING".equals(result.getString("code"))) return display(result);
+                if (!"PENDING".equals(result.getString("code"))) return deployment.display(result);
                 Thread.sleep(200);
             }
             return getString(R.string.scope_pending);
@@ -279,17 +237,17 @@ public final class ControlActivity extends ComponentActivity {
         action(
                 Scope,
                 R.string.remove_scope,
-                () -> display(ControlState.get(this).removeScope(packageInput)));
+                () -> deployment.display(ControlState.get(this).removeScope(deployment.packageInput)));
         action(
                 Scope,
                 R.string.enable_isolated,
-                () -> display(ControlState.get(this).enableDebugProcesses(packageInput, true)));
+                () -> deployment.display(ControlState.get(this).enableDebugProcesses(deployment.packageInput, true)));
         action(
                 Scope,
                 R.string.disable_isolated,
-                () -> display(ControlState.get(this).enableDebugProcesses(packageInput, false)));
+                () -> deployment.display(ControlState.get(this).enableDebugProcesses(deployment.packageInput, false)));
         action(Inspection, R.string.root_trace, () -> {
-            String pkg = packageInput;
+            String pkg = deployment.packageInput;
             runOnUiThread(() -> {
                 if (!destroyed) startActivity(new Intent(this, RootTraceActivity.class).putExtra("package", pkg));
             });
@@ -297,72 +255,45 @@ public final class ControlActivity extends ComponentActivity {
         });
     }
 
-    private String runEditorBuild() throws Exception {
-        String instance = getIntent().getStringExtra("runInstance");
-        scriptInput = document.scriptId();
-        if (latest == null
-                || !Objects.equals(instance, latest.getString("instance"))
-                || !scriptInput.equals(latest.getString("scriptId"))) return getString(R.string.run_select);
-        for (Bundle target : ControlState.get(this).inventory().<Bundle>getParcelableArrayList("targets")) {
-            if (instance.equals(target.getString("instance"))) {
-                selection = target;
-                return deployDocument(getIntent().getStringExtra("runHash"));
-            }
-        }
-        return getString(R.string.run_select);
-    }
-
-    private String deployDocument(String expectedHash) throws Exception {
-        if (pending != null) return getString(R.string.previous_unconfirmed);
-        // Save navigation before staging: deletion can race the first remote deployment.
-        ScriptLibrary.get(this).rememberDeployment(documentId);
-        Bundle compiled;
-        try (InputStream input = ScriptLibrary.get(this).openCompiled(documentId)) {
-            compiled = ControlState.get(this).stage(input);
-        }
-        if (expectedHash != null && !expectedHash.equals(compiled.getString("sha256")))
-            return getString(R.string.compiler_changed);
-        return deploySelected(compiled);
-    }
-
     private void addScriptActions() {
         if (documentId == null || document != null)
             action(Deployment, R.string.deploy_selected, () -> {
                 if (document != null) {
-                    return deployDocument(null);
+                    return deployment.deployDocument(null);
                 }
                 if (importedArtifact == null) return getString(R.string.choose_bundle_first);
-                return deploySelected(new Bundle(importedArtifact));
+                return deployment.deploySelected(new Bundle(importedArtifact));
             });
         if (io.github.xiaotong6666.meowscope.BuildConfig.DEBUG && documentId == null)
             action(Deployment, R.string.deploy_example, () -> {
                 if (!"io.github.xiaotong6666.meowscope.testtarget"
-                        .equals(selected().getString("package"))) return getString(R.string.example_target_only);
+                        .equals(deployment.selected().getString("package")))
+                    return getString(R.string.example_target_only);
                 Bundle artifact;
                 try (var in = getAssets().open("deployment-hook.dexs")) {
                     artifact = ControlState.get(this).stage(in);
                 }
-                return deploySelected(artifact);
+                return deployment.deploySelected(artifact);
             });
-        action(Session, R.string.stop_script, () -> stopLatest(true));
-        action(Session, R.string.stop_session, () -> stopLatest(false));
+        action(Session, R.string.stop_script, () -> deployment.stopLatest(true));
+        action(Session, R.string.stop_session, () -> deployment.stopLatest(false));
         action(Session, R.string.end_process, () -> {
-            String instance = selected().getString("instance");
-            rememberProcessExit(instance);
-            return display(ControlState.get(this).terminateTarget(instance));
+            String instance = deployment.selected().getString("instance");
+            deployment.rememberProcessExit(instance);
+            return deployment.display(ControlState.get(this).terminateTarget(instance));
         });
         action(Session, R.string.check_exit, () -> {
-            String instance = storage().getString("processExitInstance", null);
+            String instance = deployment.storage().getString("processExitInstance", null);
             return instance == null
                     ? getString(R.string.exit_not_requested)
-                    : display(ControlState.get(this).processExitResult(instance));
+                    : deployment.display(ControlState.get(this).processExitResult(instance));
         });
         action(Startup, R.string.check_startup, () -> {
             Bundle configuration = ControlState.get(this).startupProfiles();
             if (!"OK".equals(configuration.getString("code"))) return getString(R.string.startup_unconfirmed);
             StringBuilder text = new StringBuilder();
-            for (StartupProfile p : profiles())
-                if (p.scriptId.equals(scriptInput))
+            for (StartupProfile p : deployment.profiles())
+                if (p.scriptId.equals(deployment.scriptInput))
                     text.append(getString(
                                     R.string.startup_scheduled,
                                     p.packageName,
@@ -376,256 +307,51 @@ public final class ControlActivity extends ComponentActivity {
                     : text + getString(R.string.startup_session_hint);
             return summary + "\n" + getString(R.string.pending_stop_count, configuration.getInt("pendingStops"));
         });
-        action(Startup, R.string.disable_startup, () -> disableMatchingStartup(true));
+        action(Startup, R.string.disable_startup, () -> deployment.disableMatchingStartup(true));
         action(Session, R.string.take_over, () -> {
-            Bundle query = selected();
-            query.putString("scriptId", scriptInput);
+            Bundle query = deployment.selected();
+            query.putString("scriptId", deployment.scriptInput);
             Bundle response = ControlState.get(this).route("current", query);
             if ("OK".equals(response.getString("code")) && response.getString("sessionId") != null)
-                rememberLatest(response, response);
-            return display(response);
+                deployment.rememberLatest(response, response);
+            return deployment.display(response);
         });
         action(Session, R.string.check_script, () -> {
-            if (pending != null) {
-                Bundle query = new Bundle(pending);
+            if (deployment.pending != null) {
+                Bundle query = new Bundle(deployment.pending);
                 Bundle response = ControlState.get(this).route("result", query);
-                acceptResponse(response, query);
-                return display(response);
+                deployment.acceptResponse(response, query);
+                return deployment.display(response);
             }
-            if (latest == null || latest.getString("sessionId") == null) return getString(R.string.no_current_script);
-            return display(ControlState.get(this).route("status", new Bundle(latest)));
+            if (deployment.latest == null || deployment.latest.getString("sessionId") == null)
+                return getString(R.string.no_current_script);
+            return deployment.display(ControlState.get(this).route("status", new Bundle(deployment.latest)));
         });
         action(Session, R.string.stop_waiting, () -> {
-            if (pending == null) return getString(R.string.no_pending_request);
-            clearPendingTracking();
+            if (deployment.pending == null) return getString(R.string.no_pending_request);
+            deployment.clearPendingTracking();
             return getString(R.string.waiting_cleared);
         });
         action(Inspection, R.string.native_capabilities, () -> {
-            Bundle response = ControlState.get(this).route("describe", selected());
-            if (!"OK".equals(response.getString("code"))) return display(response);
+            Bundle response = ControlState.get(this).route("describe", deployment.selected());
+            if (!"OK".equals(response.getString("code"))) return deployment.display(response);
             int api = response.getInt("lspNativeApi");
             return getString(R.string.native_info, api == 0 ? getString(R.string.native_lazy) : Integer.toString(api));
         });
-        action(Inspection, R.string.read_target_logs, () -> {
-            Bundle query = selected();
-            query.putInt("limit", 16);
-            query.putLong("cursor", 0);
-            Bundle response = ControlState.get(this).route("logs", query);
-            if (!"OK".equals(response.getString("code"))) return display(response);
-            StringBuilder lines = new StringBuilder();
-            for (Bundle line : response.<Bundle>getParcelableArrayList("lines"))
-                lines.append(line.getString("text")).append('\n');
-            return lines.length() == 0 ? getString(R.string.no_logs) : lines.toString();
-        });
         action(Reload, R.string.reload_all, () -> {
-            Bundle response = ControlState.get(this).reloadFramework(selected().getString("instance"), new Bundle());
+            Bundle response =
+                    ControlState.get(this).reloadFramework(deployment.selected().getString("instance"), new Bundle());
             reloadRequest = response.getString("request");
-            return display(response);
+            return deployment.display(response);
         });
         action(Reload, R.string.check_reload, () -> {
             if (reloadRequest == null) return getString(R.string.reload_not_requested);
             Bundle response = ControlState.get(this).reloadFrameworkResult(reloadRequest);
-            return display(response)
+            return deployment.display(response)
                     + ("SUCCEEDED".equals(response.getString("code"))
                             ? "\n" + getString(R.string.refresh_takeover)
                             : "");
         });
-    }
-
-    private String stopLatest(boolean disableFuture) throws Exception {
-        String disabled = disableFuture ? disableMatchingStartup() : getString(R.string.stop_session_only);
-        Bundle session = latest;
-        if (pending != null) {
-            if (!"DEPLOY".equals(pending.getString("action"))) return getString(R.string.stop_unconfirmed);
-            if (pending.getString("sessionId") == null) return getString(R.string.session_id_pending);
-            session = new Bundle(pending);
-        }
-        if (session == null || session.getString("sessionId") == null)
-            return disabled + "\n" + getString(R.string.no_current_script);
-        Bundle command = command(
-                "STOP", session.getString("instance"), session.getString("scriptId"), session.getLong("generation"));
-        command.putString("sessionId", session.getString("sessionId"));
-        rememberPending(command);
-        Bundle response = await(command);
-        acceptResponse(response, command);
-        if ("STALE_SESSION".equals(response.getString("code")))
-            response = ControlState.get(this).route("status", new Bundle(session));
-        return disabled + "\n" + display(response);
-    }
-
-    private String deploySelected(Bundle artifact) throws Exception {
-        if (pending != null) return getString(R.string.previous_action_pending);
-        scriptId(scriptInput);
-        Bundle target = startupMode && !terminateAfterDeploy ? selection : selected();
-        String pkg = startupMode ? startupPackage() : target.getString("package");
-        String process = startupMode ? startupProcessName() : target.getString("process");
-        String instance = target == null ? "startup" : target.getString("instance");
-        var prefs = storage();
-        String key = "highWater." + instance + "." + scriptInput;
-        long highWater = prefs.getLong(key, 0);
-        // Preserve the oldest per-instance generation fence when upgrading to per-script storage.
-        highWater = Math.max(highWater, prefs.getLong("highWater." + instance, 0));
-        List<StartupProfile> configured = profiles();
-        for (StartupProfile p : configured)
-            if (p.packageName.equals(pkg)
-                    && p.scriptId.equals(scriptInput)
-                    && (p.processName.equals("*") || process.equals("*") || p.processName.equals(process)))
-                highWater = Math.max(highWater, p.generation);
-        if (target != null && pkg.equals(target.getString("package"))) {
-            Bundle query = new Bundle(target);
-            query.putString("scriptId", scriptInput);
-            Bundle current = ControlState.get(this).route("current", query);
-            if (Arrays.asList("OK", "UNKNOWN_SESSION").contains(current.getString("code")))
-                highWater = Math.max(highWater, current.getLong("highWater", current.getLong("generation")));
-            else if (!startupMode && !"WAITING_FOR_TARGET".equals(current.getString("code"))) return display(current);
-            // Frozen targets can still accept a queued DEPLOY. Its identity is persisted as before;
-            // activation admission rejects a stale/conflicting optimistic generation on the target.
-        }
-        if (highWater == Long.MAX_VALUE) throw new IllegalStateException(getString(R.string.generation_limit));
-        long generation = highWater + 1;
-        if (!prefs.edit()
-                .putLong(key, generation)
-                .putString("selectedScriptId", scriptInput)
-                .commit()) throw new IllegalStateException(getString(R.string.save_version_failed));
-        if (startupMode) {
-            Bundle configuration = startupCommand(pkg, process, generation, stageInput, artifact);
-            if (terminateAfterDeploy) {
-                rememberProcessExit(instance);
-                return display(ControlState.get(this).armStartupAndTerminate(instance, configuration));
-            }
-            return display(ControlState.get(this).armStartup(configuration));
-        }
-        String future = "";
-        for (StartupProfile p : configured)
-            if (p.matches(pkg, process) && p.scriptId.equals(scriptInput)) {
-                Bundle armed = ControlState.get(this)
-                        .armStartup(startupCommand(p.packageName, p.processName, generation, p.stage, artifact));
-                if (!"ARMED".equals(armed.getString("code"))) return display(armed);
-                future = getString(R.string.startup_updated, generation);
-            }
-        Bundle command = command("DEPLOY", instance, scriptInput, generation);
-        command.putAll(artifact);
-        rememberPending(command);
-        Bundle response = await(command);
-        acceptResponse(response, command);
-        return future + display(response);
-    }
-
-    private List<StartupProfile> profiles() {
-        return StartupProfile.decode(ControlState.get(this).startupProfiles().getString("profiles"));
-    }
-
-    private String startupPackage() {
-        String pkg = packageInput;
-        if ((pkg == null || pkg.isEmpty()) && selection != null) pkg = selection.getString("package");
-        if (pkg == null || pkg.isEmpty()) throw new IllegalStateException(getString(R.string.enter_package_or_target));
-        return pkg;
-    }
-
-    private String startupProcessName() {
-        return processInput == null || processInput.isEmpty() ? startupPackage() : processInput;
-    }
-
-    private Bundle startupCommand(
-            String pkg, String process, long generation, StartupProfile.Stage stage, Bundle artifact) {
-        Bundle config = new Bundle(artifact);
-        config.putInt("startupSdk", 1);
-        config.putString("package", pkg);
-        config.putString("process", process);
-        config.putString("scriptId", scriptInput);
-        config.putLong("generation", generation);
-        config.putString("stage", stage.name());
-        return config;
-    }
-
-    private String disableMatchingStartup() throws Exception {
-        return disableMatchingStartup(false);
-    }
-
-    private String disableMatchingStartup(boolean retry) throws Exception {
-        List<StartupProfile> configured = profiles();
-        if (configured.stream().noneMatch(p -> p.scriptId.equals(scriptInput))) {
-            if (!retry) return getString(R.string.no_active_startup);
-            if (selection == null && (packageInput == null || packageInput.isEmpty()))
-                return getString(R.string.no_active_startup);
-            return ControlState.get(this)
-                    .disableStartup(startupPackage(), startupProcessName(), scriptInput)
-                    .getString("message");
-        }
-        String pkg = startupPackage();
-        StringBuilder text = new StringBuilder();
-        for (StartupProfile p : configured)
-            if (p.packageName.equals(pkg) && p.scriptId.equals(scriptInput))
-                text.append(ControlState.get(this)
-                                .disableStartup(pkg, p.processName, scriptInput)
-                                .getString("message"))
-                        .append('\n');
-        return text.length() == 0 ? getString(R.string.no_active_startup) : text.toString();
-    }
-
-    private void rememberPending(Bundle command) {
-        Bundle copy = new Bundle();
-        var edit = storage().edit();
-        for (String key : new String[] {"instance", "requestId", "scriptId", "action"}) {
-            String value = command.getString(key);
-            copy.putString(key, value);
-            edit.putString("pending." + key, value);
-        }
-        copy.putLong("generation", command.getLong("generation"));
-        edit.putLong("pending.generation", command.getLong("generation"));
-        if (command.getString("sessionId") != null) {
-            copy.putString("sessionId", command.getString("sessionId"));
-            edit.putString("pending.sessionId", command.getString("sessionId"));
-        } else edit.remove("pending.sessionId");
-        pending = copy;
-        if (!edit.commit()) throw new IllegalStateException(getString(R.string.save_request_failed));
-    }
-
-    private void acceptResponse(Bundle response, Bundle command) {
-        String code = response.getString("code");
-        boolean confirmed = response.getBoolean("remoteConfirmed");
-        if (confirmed
-                && "DEPLOY".equals(command.getString("action"))
-                && response.getString("sessionId") != null
-                && ("OK".equals(code) || "RUNNING".equals(code))) {
-            if (!command.getString("instance").equals(response.getString("instance"))
-                    || !command.getString("scriptId").equals(response.getString("scriptId"))
-                    || command.getLong("generation") != response.getLong("generation"))
-                throw new IllegalStateException(getString(R.string.pending_session_mismatch));
-            token(response.getString("sessionId"));
-            if ("OK".equals(code) && "ACTIVE".equals(response.getString("state"))) rememberLatest(response, command);
-            else if (pending != null && pending.getString("sessionId") == null) {
-                pending.putString("sessionId", response.getString("sessionId"));
-                if (!storage()
-                        .edit()
-                        .putString("pending.sessionId", response.getString("sessionId"))
-                        .commit()) throw new IllegalStateException(getString(R.string.save_pending_session_failed));
-            }
-        }
-        // A broker timeout/offline response cannot prove whether the original command executed.
-        if (confirmed
-                && Arrays.asList(
-                                "OK",
-                                "DEPLOY_FAILED",
-                                "INVALID_BUNDLE",
-                                "STALE_SESSION",
-                                "BAD_REQUEST",
-                                "EXPIRED",
-                                "BUSY",
-                                "REVOKED",
-                                "REQUEST_CONFLICT",
-                                "LOADER_MISMATCH")
-                        .contains(code)) {
-            clearPendingTracking();
-        }
-    }
-
-    private void clearPendingTracking() {
-        pending = null;
-        var edit = storage().edit();
-        for (String key : new String[] {"instance", "requestId", "scriptId", "action", "generation", "sessionId"})
-            edit.remove("pending." + key);
-        if (!edit.commit()) throw new IllegalStateException(getString(R.string.save_request_state_failed));
     }
 
     @Override
@@ -704,7 +430,7 @@ public final class ControlActivity extends ComponentActivity {
                 try (InputStream input = PollingDocumentInputStream.take(asset, cancellation)) {
                     artifact = ControlState.get(application).stage(input);
                 }
-                // Reading and every source descriptor have finished before durable selection publication.
+                // Reading and every source descriptor have finished before durable deployment.selection publication.
                 cancellation.saving();
                 ControlState.get(application).selectImportedBundle(artifact, name);
                 selected = artifact;
@@ -739,88 +465,9 @@ public final class ControlActivity extends ComponentActivity {
         }
     }
 
-    private void rememberLatest(Bundle response, Bundle command) {
-        if (!command.getString("instance").equals(response.getString("instance"))
-                || !command.getString("scriptId").equals(response.getString("scriptId"))
-                || command.getLong("generation") != response.getLong("generation"))
-            throw new IllegalStateException(getString(R.string.session_mismatch));
-        token(response.getString("sessionId"));
-        Bundle session = new Bundle();
-        session.putString("instance", command.getString("instance"));
-        session.putString("scriptId", command.getString("scriptId"));
-        session.putLong("generation", command.getLong("generation"));
-        session.putString("sessionId", response.getString("sessionId"));
-        // Retain the exact live identity even if durable storage fails after deployment succeeded.
-        latest = session;
-        if (!storage()
-                .edit()
-                .putString("latest.instance", session.getString("instance"))
-                .putString("latest.scriptId", session.getString("scriptId"))
-                .putLong("latest.generation", session.getLong("generation"))
-                .putString("latest.sessionId", session.getString("sessionId"))
-                .commit()) throw new IllegalStateException(getString(R.string.save_session_failed));
-    }
-
-    private Bundle selected() {
-        if (selection == null) throw new IllegalStateException(getString(R.string.select_target_first));
-        return new Bundle(selection);
-    }
-
-    private String display(Bundle response) {
-        String code = response.getString("code");
-        if (response.getBoolean("startupArmed")) {
-            Bundle exit = new Bundle(response);
-            exit.remove("startupArmed");
-            return getString(R.string.startup_published, response.getLong("generation"), response.getLong("revision"))
-                    + "\n" + display(exit);
-        }
-        if ("PROCESS_EXITED".equals(code)) return getString(R.string.process_exited, response.getInt("pid"));
-        if ("EXIT_PENDING".equals(code) || "EXIT_UNCONFIRMED".equals(code)) return response.getString("message");
-        if ("ARMED".equals(code))
-            return getString(R.string.startup_armed, response.getLong("generation"), response.getLong("revision"));
-        if ("APPROVED".equals(code)) return getString(R.string.scope_granted);
-        if ("DENIED".equals(code)) return getString(R.string.scope_denied);
-        if ("OK".equals(code)) {
-            if (!response.containsKey("state")) return getString(R.string.action_done);
-            String text = getString(
-                    R.string.script_state_detail,
-                    getString(R.string.script_state, response.getString("state")),
-                    response.getLong("generation"),
-                    getString(response.getBoolean("complete") ? R.string.yes : R.string.no),
-                    response.getInt("retiring"));
-            if (response.getLong("failureCount") > 0)
-                text += "\n"
-                        + getString(
-                                R.string.script_failures,
-                                response.getLong("failureCount"),
-                                response.getString("failurePhase", ""),
-                                response.getString("message", ""));
-            return text;
-        }
-        if ("WAITING_FOR_TARGET".equals(code)) return getString(R.string.waiting_for_target);
-        if ("REVOKE_PENDING".equals(code)) return getString(R.string.revocation_pending);
-        if ("QUEUED".equals(code) || "RUNNING".equals(code)) return getString(R.string.target_busy);
-        return getString(R.string.action_incomplete, code, response.getString("message", ""));
-    }
-
-    private void rememberProcessExit(String instance) {
-        if (!storage().edit().putString("processExitInstance", instance).commit())
-            throw new IllegalStateException(getString(R.string.save_exit_failed));
-    }
-
-    private Bundle await(Bundle command) throws Exception {
-        var state = ControlState.get(this);
-        Bundle result = state.route("submit", command);
-        for (int i = 0; i < 100 && Arrays.asList("QUEUED", "RUNNING").contains(result.getString("code")); i++) {
-            if ("RUNNING".equals(result.getString("code"))) acceptResponse(result, command);
-            Thread.sleep(100);
-            result = state.route("result", command);
-        }
-        return result;
-    }
-
     @Override
     public void onSaveInstanceState(Bundle saved) {
+        saved.putString("selectedInstance", selectedInstance());
         saved.putString("targetPackage", screen.getPackageInput());
         saved.putString("scriptId", screen.getScriptId());
         saved.putString("startupProcess", screen.getProcess());

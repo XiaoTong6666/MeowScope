@@ -58,15 +58,30 @@ public final class UiNavigation {
         settle();
     }
 
-    public void tag(Activity activity, String tag) throws Exception {
+    public void awaitTag(Activity activity, String tag) throws Exception {
         long until = SystemClock.elapsedRealtime() + 6000;
         while (main(() -> ComposeUi.tag(activity, tag) == null) && SystemClock.elapsedRealtime() < until) settle();
+        if (main(() -> ComposeUi.tag(activity, tag) == null)) throw new AssertionError("Missing tag " + tag);
+    }
+
+    public void tag(Activity activity, String tag) throws Exception {
+        awaitTag(activity, tag);
         main(() -> {
             var node = ComposeUi.tag(activity, tag);
             if (node == null || !node.performClick()) throw new AssertionError("Missing or disabled tag " + tag);
             return null;
         });
         settle();
+    }
+
+    public void openEditor(Activity activity) throws Exception {
+        if (main(() -> ComposeUi.editor(activity) != null)) return;
+        tag(activity, "source");
+        long until = SystemClock.elapsedRealtime() + 6000;
+        while (main(() -> ComposeUi.editor(activity) == null)) {
+            if (SystemClock.elapsedRealtime() >= until) throw new AssertionError("Sora editor did not open");
+            settle();
+        }
     }
 
     public void select(Activity activity, String tag, String label) throws Exception {
@@ -115,7 +130,6 @@ public final class UiNavigation {
                     label,
                     R.string.root_trace,
                     R.string.native_capabilities,
-                    R.string.read_target_logs,
                     R.string.open_logs,
                     R.string.open_timeline)) section = "Inspection";
             else if (matches(activity, label, R.string.reload_all, R.string.check_reload)) section = "Reload";
