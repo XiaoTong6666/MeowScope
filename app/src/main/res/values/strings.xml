@@ -514,4 +514,10 @@
     <string name="compiler_plugin_timeout">Plugin import timed out. Try a local APK file.</string>
     <string name="editor_undo">Undo</string>
     <string name="editor_redo">Redo</string>
+    <string name="editor_run">Run (F5)</string>
+    <string name="run_select">Choose a live target and deploy once to enable Run.</string>
+    <string name="run_changed">Source changed. Run again.</string>
+    <string name="editor_output">Output</string>
+    <string name="editor_logs">Target process logs</string>
+    <string name="editor_code">Code</string>
 </resources>

@@ -508,4 +508,10 @@
     <string name="compiler_plugin_timeout">插件导入超时，请使用本地 APK 文件重试。</string>
     <string name="editor_undo">撤销</string>
     <string name="editor_redo">重做</string>
+    <string name="editor_run">运行 (F5)</string>
+    <string name="run_select">请先选择在线目标并部署一次，再使用快捷运行。</string>
+    <string name="run_changed">源码已变化，请重新运行。</string>
+    <string name="editor_output">输出</string>
+    <string name="editor_logs">目标进程日志</string>
+    <string name="editor_code">代码</string>
 </resources>

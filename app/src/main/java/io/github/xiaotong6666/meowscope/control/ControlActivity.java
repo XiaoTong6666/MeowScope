@@ -3,6 +3,7 @@ package io.github.xiaotong6666.meowscope.control;
 import static io.github.xiaotong6666.meowscope.control.ControlSection.*;
 import static io.github.xiaotong6666.meowscope.protocol.ControlProtocol.*;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetFileDescriptor;
@@ -127,6 +128,31 @@ public final class ControlActivity extends ComponentActivity {
         if (documentId != null) setTitle(documentTitle);
         if (document != null && (document.language.nativeCode() || !document.nativeLibraries.isEmpty()))
             screen.setMode(1);
+        if (document != null
+                && getIntent().hasExtra("runInstance")
+                && new ComponentName(this, io.github.xiaotong6666.meowscope.editor.ScriptEditorActivity.class)
+                        .equals(getCallingActivity())) {
+            if (saved != null) {
+                finish();
+                return;
+            }
+            setContentView(new ProgressBar(this));
+            worker.execute(() -> {
+                String output;
+                try {
+                    output = runEditorBuild();
+                } catch (Exception e) {
+                    output = e.getMessage() == null ? e.toString() : e.getMessage();
+                }
+                String result = output;
+                runOnUiThread(() -> {
+                    if (destroyed) return;
+                    setResult(RESULT_OK, new Intent().putExtra("output", result));
+                    finish();
+                });
+            });
+            return;
+        }
         addTargetActions();
         addScriptActions();
         screen.setArtifact(
@@ -271,18 +297,39 @@ public final class ControlActivity extends ComponentActivity {
         });
     }
 
+    private String runEditorBuild() throws Exception {
+        String instance = getIntent().getStringExtra("runInstance");
+        scriptInput = document.scriptId();
+        if (latest == null
+                || !Objects.equals(instance, latest.getString("instance"))
+                || !scriptInput.equals(latest.getString("scriptId"))) return getString(R.string.run_select);
+        for (Bundle target : ControlState.get(this).inventory().<Bundle>getParcelableArrayList("targets")) {
+            if (instance.equals(target.getString("instance"))) {
+                selection = target;
+                return deployDocument(getIntent().getStringExtra("runHash"));
+            }
+        }
+        return getString(R.string.run_select);
+    }
+
+    private String deployDocument(String expectedHash) throws Exception {
+        if (pending != null) return getString(R.string.previous_unconfirmed);
+        // Save navigation before staging: deletion can race the first remote deployment.
+        ScriptLibrary.get(this).rememberDeployment(documentId);
+        Bundle compiled;
+        try (InputStream input = ScriptLibrary.get(this).openCompiled(documentId)) {
+            compiled = ControlState.get(this).stage(input);
+        }
+        if (expectedHash != null && !expectedHash.equals(compiled.getString("sha256")))
+            return getString(R.string.compiler_changed);
+        return deploySelected(compiled);
+    }
+
     private void addScriptActions() {
         if (documentId == null || document != null)
             action(Deployment, R.string.deploy_selected, () -> {
                 if (document != null) {
-                    if (pending != null) return getString(R.string.previous_unconfirmed);
-                    // Save navigation before staging: deletion can race the first remote deployment.
-                    ScriptLibrary.get(this).rememberDeployment(documentId);
-                    Bundle compiled;
-                    try (InputStream input = ScriptLibrary.get(this).openCompiled(documentId)) {
-                        compiled = ControlState.get(this).stage(input);
-                    }
-                    return deploySelected(compiled);
+                    return deployDocument(null);
                 }
                 if (importedArtifact == null) return getString(R.string.choose_bundle_first);
                 return deploySelected(new Bundle(importedArtifact));
