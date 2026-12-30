@@ -123,10 +123,6 @@
     <string name="hook_template_preview_hint">Read-only preview. Select text or scroll; use Insert to add it to the source.</string>
     <string name="insert_hook_template">Insert into source</string>
     <string name="hook_template_insert_failed">Could not insert the hook template. %1$s</string>
-    <string name="source_preview">Source preview</string>
-    <string name="source_preview_summary">Read-only syntax-highlighted view without the keyboard</string>
-    <string name="source_preview_title">Source preview</string>
-    <string name="source_preview_hint">Read-only preview. Select text or scroll; return to the editor to make changes.</string>
     <string name="unsaved_changes">You have unsaved changes.</string>
     <string name="source_compiled">This source has been compiled.</string>
     <string name="source_saved">Source saved. No matching build yet.</string>

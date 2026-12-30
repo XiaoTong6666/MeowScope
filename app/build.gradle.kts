@@ -33,6 +33,7 @@ android {
     }
 }
 dependencies {
+    implementation("io.github.Rosemoe.sora-editor:editor:0.23.6")
     implementation(project(":script-runtime"))
     implementation(project(":script-native"))
     implementation(project(":lsp-service"))

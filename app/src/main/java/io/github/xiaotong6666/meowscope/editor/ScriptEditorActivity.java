@@ -54,10 +54,6 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
                 || !screen.getSource().equals(saved.source);
     }
 
-    String getSource() {
-        return screen.getSource();
-    }
-
     boolean save() {
         try {
             saved = ScriptLibrary.get(this)
