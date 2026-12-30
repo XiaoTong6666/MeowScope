@@ -1,9 +1,11 @@
 package io.github.xiaotong6666.meowscope.editor
 
 import android.content.Intent
+import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,6 +23,7 @@ import androidx.compose.foundation.text.input.maxLengthReject
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -56,6 +59,7 @@ import io.github.rosemoe.sora.widget.CodeEditor
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
 import io.github.rosemoe.sora.widget.schemes.SchemeDarcula
 import io.github.xiaotong6666.meowscope.R
+import io.github.xiaotong6666.meowscope.control.ControlState
 import io.github.xiaotong6666.meowscope.editor.ScriptLibrary.Document
 import io.github.xiaotong6666.meowscope.ui.Action
 import io.github.xiaotong6666.meowscope.ui.BarButton
@@ -70,23 +74,35 @@ import io.github.xiaotong6666.meowscope.ui.PrimaryButton
 import io.github.xiaotong6666.meowscope.ui.Readout
 import io.github.xiaotong6666.meowscope.ui.ScopePage
 import io.github.xiaotong6666.meowscope.ui.setScopeContent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import org.json.JSONArray
 import org.json.JSONException
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.TabRow
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.FilePackage
+import top.yukonga.miuix.kmp.icon.symbol.Play
+import top.yukonga.miuix.kmp.icon.symbol.Redo
 import top.yukonga.miuix.kmp.icon.symbol.Save
+import top.yukonga.miuix.kmp.icon.symbol.Undo
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
 import top.yukonga.miuix.kmp.nav.core.NavKey
 import top.yukonga.miuix.kmp.nav.core.rememberNavController
 import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
+import top.yukonga.miuix.kmp.symbol.Symbol
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Serializable
@@ -163,6 +179,9 @@ internal class EditorScreen {
     var busy by mutableStateOf(false)
     var compiling by mutableStateOf(false)
     var importing by mutableStateOf(false)
+    var targetInstance by mutableStateOf("")
+    var consoleOpen by mutableStateOf(false)
+    var output by mutableStateOf("")
     var progress by mutableStateOf("")
     var failure by mutableStateOf<String?>(null)
     var nativeStatus by mutableStateOf("")
@@ -378,19 +397,79 @@ internal class EditorScreen {
         val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
         var editor by remember { mutableStateOf<CodeEditor?>(null) }
         BackHandler(enabled = active, onBack = back)
-        Column(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface).safeDrawingPadding().imePadding()) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            ) {
-                TextButton(stringResource(android.R.string.ok), onClick = back)
-                Text(doc.language.label, modifier = Modifier.weight(1f))
-                TextButton(stringResource(R.string.editor_undo), onClick = { editor?.undo() })
-                TextButton(stringResource(R.string.editor_redo), onClick = { editor?.redo() })
-                BarButton(MiuixIcons.Symbol.Save, stringResource(R.string.save_source)) {
-                    if (activity.save()) back()
+        var process by remember(targetInstance) { mutableStateOf("") }
+        var logs by remember(targetInstance) { mutableStateOf("") }
+        var showLogs by remember { mutableStateOf(false) }
+        val context = activity.applicationContext
+        LaunchedEffect(targetInstance, active, consoleOpen, showLogs) {
+            val instance = targetInstance
+            if (instance.isEmpty() || !active) return@LaunchedEffect
+            try {
+                val state = ControlState.get(context)
+                process = withContext(Dispatchers.IO) {
+                    state.inventory().getParcelableArrayList<Bundle>("targets").orEmpty()
+                        .firstOrNull { it.getString("instance") == instance }?.getString("process").orEmpty()
                 }
+                if (!consoleOpen || !showLogs || process.isBlank()) return@LaunchedEffect
+                var cursor = 0L
+                logs = ""
+                while (true) {
+                    val response = withContext(Dispatchers.IO) {
+                        state.route(
+                            "logs",
+                            Bundle().apply {
+                                putString("instance", instance)
+                                putLong("cursor", cursor)
+                                putInt("limit", 32)
+                            },
+                        )
+                    }
+                    if (response.getString("code") != "OK") {
+                        logs = response.getString("code").orEmpty()
+                        break
+                    }
+                    response.getParcelableArrayList<Bundle>("lines").orEmpty().forEach {
+                        cursor = it.getLong("sequence")
+                        logs = (logs + it.getString("text") + "\n").takeLast(16000)
+                    }
+                    delay(1200)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logs = e.message.orEmpty()
+            }
+        }
+        fun run() {
+            if (!active || busy || importing) return
+            showLogs = false
+            activity.runBuild()
+        }
+        DisposableEffect(active) {
+            if (active) activity.runShortcut = Runnable { run() }
+            onDispose { if (active) activity.runShortcut = null }
+        }
+        val colors = MiuixTheme.colorScheme
+        Column(Modifier.fillMaxSize().background(colors.surface).safeDrawingPadding().imePadding()) {
+            GlassTopAppBar(
+                title = doc.language.label,
+                expandable = false,
+                defaultWindowInsetsPadding = false,
+                navigationIcon = { BarButton(MiuixIcons.Symbol.ChevronBackward, stringResource(R.string.back), onClick = back) },
+                actions = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BarButton(MiuixIcons.Symbol.Undo, stringResource(R.string.editor_undo)) { editor?.undo() }
+                        BarButton(MiuixIcons.Symbol.Redo, stringResource(R.string.editor_redo)) { editor?.redo() }
+                        BarButton(MiuixIcons.Symbol.Save, stringResource(R.string.save_source)) { activity.save() }
+                        GlassIconButton(onClick = ::run, inheritTopBarMaterial = false, fill = if (busy || importing) colors.surfaceVariant else colors.primary) {
+                            Symbol(symbol = MiuixIcons.Symbol.Play, contentDescription = stringResource(R.string.editor_run), tint = colors.onPrimary, modifier = Modifier.size(24.dp))
+                        }
+                    }
+                },
+            )
+            Row(Modifier.fillMaxWidth().clickable(enabled = !busy && !importing) { activity.deploy() }.padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(process.ifBlank { stringResource(R.string.select_deploy_stop) }, maxLines = 1, style = MiuixTheme.textStyles.body2, modifier = Modifier.weight(1f))
+                Symbol(symbol = MiuixIcons.Symbol.ChevronForward, contentDescription = null, tint = colors.onSurfaceVariantSummary, modifier = Modifier.size(18.dp))
             }
             failure?.let { Caption(it) }
             AndroidView(
@@ -419,6 +498,42 @@ internal class EditorScreen {
                 },
                 onRelease = { it.release() },
             )
+            TabRow(
+                tabs = listOf(stringResource(R.string.editor_code), stringResource(R.string.editor_output), stringResource(R.string.editor_logs)),
+                selectedTabIndex = if (!consoleOpen) {
+                    0
+                } else if (showLogs) {
+                    2
+                } else {
+                    1
+                },
+                onTabSelected = {
+                    consoleOpen = it != 0
+                    showLogs = it == 2
+                },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+            if (compiling) TextButton(stringResource(R.string.cancel_compile), onClick = activity::cancelCompilation)
+            if (consoleOpen) {
+                val scroll = rememberScrollState()
+                LaunchedEffect(logs, output, showLogs) { scroll.scrollTo(if (showLogs) scroll.maxValue else 0) }
+                Column(Modifier.fillMaxWidth().heightIn(max = 160.dp).verticalScroll(scroll).padding(horizontal = 12.dp)) {
+                    if (showLogs) {
+                        Text(logs.ifBlank { stringResource(if (process.isBlank()) R.string.run_select else R.string.no_logs) }, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                    } else {
+                        Text(listOf(progress, output).filter { it.isNotBlank() }.joinToString("\n"), fontSize = 13.sp)
+                        if (!activity.dirty() && !compiling) {
+                            Diagnostics(doc.diagnostics) { line, column ->
+                                editor?.let {
+                                    val row = (line - 1).coerceIn(0, it.text.lineCount - 1)
+                                    it.setSelection(row, (column - 1).coerceIn(0, it.text.getColumnCount(row)))
+                                    it.requestFocus()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

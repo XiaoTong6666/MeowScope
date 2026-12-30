@@ -80,6 +80,55 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
         }
     }
 
+    Runnable runShortcut;
+
+    @Override
+    public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
+        if (runShortcut != null && keyCode == android.view.KeyEvent.KEYCODE_F5) {
+            if (event.getRepeatCount() == 0) runShortcut.run();
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
+    private String runJob, runInstance;
+    private static final int RUN_BUILD = 3105;
+
+    void runBuild() {
+        if (manager.busy() || importing != null || runJob != null || !save()) return;
+        screen.setConsoleOpen(true);
+        screen.setOutput("");
+        runInstance = screen.getTargetInstance();
+        try {
+            runJob = manager.compile(saved).jobId();
+            refresh();
+        } catch (Exception error) {
+            screen.setFailure(error.getMessage());
+        }
+    }
+
+    private void finishBuild() {
+        if (runJob == null) return;
+        var job = manager.snapshot(runJob);
+        if (!job.complete()) return;
+        runJob = null;
+        if (job.state() != CompilationManager.State.SUCCEEDED) return;
+        if (dirty() || !saved.revision.equals(job.revision()) || !saved.compiled()) {
+            screen.setOutput(getString(R.string.run_changed));
+            return;
+        }
+        if (runInstance.isEmpty() || !runInstance.equals(screen.getTargetInstance())) {
+            screen.setOutput(getString(R.string.run_select));
+            return;
+        }
+        startActivityForResult(
+                new Intent(this, ControlActivity.class)
+                        .putExtra("documentId", documentId)
+                        .putExtra("runInstance", runInstance)
+                        .putExtra("runHash", saved.artifactHash),
+                RUN_BUILD);
+    }
+
     void compile() {
         if (!save()) return;
         try {
@@ -110,6 +159,11 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
 
     private void refresh() {
         if (!ready) return;
+        var prefs = ScriptLibrary.get(this).deploymentState(documentId);
+        screen.setTargetInstance(
+                saved.scriptId().equals(prefs.getString("latest.scriptId", ""))
+                        ? prefs.getString("latest.instance", "")
+                        : "");
         screen.setDocument(saved);
         screen.setBusy(manager.busy());
         screen.setCompiling(manager.owns(documentId));
@@ -178,6 +232,13 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == RUN_BUILD) {
+            screen.setOutput(
+                    result == RESULT_OK && data != null
+                            ? data.getStringExtra("output")
+                            : getString(R.string.previous_unconfirmed));
+            return;
+        }
         if (request != OPEN_NATIVE || result != RESULT_OK || data == null || data.getData() == null) return;
         if (importing != null) return;
         Uri uri = data.getData();
@@ -283,6 +344,7 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
                 screen.setSource(saved.source);
             }
             refresh();
+            finishBuild();
         } catch (Exception failure) {
             screen.setFailure(getString(R.string.compile_status_failed, failure.getMessage()));
         }
@@ -299,6 +361,7 @@ public final class ScriptEditorActivity extends ComponentActivity implements Com
 
     @Override
     public void onStop() {
+        runJob = null;
         if (manager != null) manager.unlisten(this);
         super.onStop();
     }
