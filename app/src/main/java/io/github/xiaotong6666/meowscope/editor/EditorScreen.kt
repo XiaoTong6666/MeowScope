@@ -2,19 +2,22 @@ package io.github.xiaotong6666.meowscope.editor
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.InputTransformation
-import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.maxLengthReject
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -41,6 +45,15 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import io.github.rosemoe.sora.event.ContentChangeEvent
+import io.github.rosemoe.sora.lang.EmptyLanguage
+import io.github.rosemoe.sora.lang.analysis.SimpleAnalyzeManager
+import io.github.rosemoe.sora.lang.styling.MappedSpans
+import io.github.rosemoe.sora.lang.styling.Styles
+import io.github.rosemoe.sora.widget.CodeEditor
+import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
+import io.github.rosemoe.sora.widget.schemes.SchemeDarcula
 import io.github.xiaotong6666.meowscope.R
 import io.github.xiaotong6666.meowscope.editor.ScriptLibrary.Document
 import io.github.xiaotong6666.meowscope.ui.Action
@@ -64,7 +77,6 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.FilePackage
 import top.yukonga.miuix.kmp.icon.symbol.Save
@@ -84,11 +96,11 @@ private sealed interface EditorPage : NavKey {
 
     @Serializable data object HookTemplate : EditorPage
 
-    @Serializable data object SourcePreview : EditorPage
+    @Serializable data object CodeEditor : EditorPage
 }
 
 private val codeToken = Regex(
-    "//.*$|\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|'(?:\\\\.|[^'\\\\])*'|\\b(package|import|public|private|protected|final|class|interface|void|return|new|override|fun|val|var|object|companion|this)\\b",
+    "//.*$|\\\"(?:\\\\.|[^\\\"\\\\])*\\\"|'(?:\\\\.|[^'\\\\])*'|\\b(package|import|public|private|protected|final|class|interface|void|return|new|override|fun|val|var|object|companion|this|if|else|for|while|when|try|catch|throw|throws|static|int|long|float|double|boolean|bool|char|const|struct|namespace|auto|true|false|null|implements|extends)\\b",
 )
 
 private fun highlightCode(source: String, keywordColor: Color, commentColor: Color, stringColor: Color): AnnotatedString = buildAnnotatedString {
@@ -108,6 +120,32 @@ private fun highlightCode(source: String, keywordColor: Color, commentColor: Col
         append(line.substring(cursor))
         if (index + 1 < lines.size) append('\n')
     }
+}
+
+private class ScriptLanguage : EmptyLanguage() {
+    private val analyzer = object : SimpleAnalyzeManager<Unit>() {
+        override fun analyze(text: StringBuilder, delegate: Delegate<Unit>): Styles {
+            val spans = MappedSpans.Builder()
+            var lineNumber = 0
+            for (line in text.lineSequence()) {
+                if (delegate.isCancelled) break
+                for (match in codeToken.findAll(line)) {
+                    val color = when (match.value.first()) {
+                        '/' -> EditorColorScheme.COMMENT
+                        '"', '\'' -> EditorColorScheme.LITERAL
+                        else -> EditorColorScheme.KEYWORD
+                    }
+                    spans.addIfNeeded(lineNumber, match.range.first, color.toLong())
+                    spans.addIfNeeded(lineNumber, match.range.last + 1, EditorColorScheme.TEXT_NORMAL.toLong())
+                }
+                lineNumber++
+            }
+            spans.determine((lineNumber - 1).coerceAtLeast(0))
+            return Styles(spans.build())
+        }
+    }
+
+    override fun getAnalyzeManager() = analyzer
 }
 
 internal class EditorScreen {
@@ -153,8 +191,8 @@ internal class EditorScreen {
                             openHookTemplate = {
                                 if (nav.backStack.last() == EditorPage.Code) nav.push(EditorPage.HookTemplate)
                             },
-                            openSourcePreview = {
-                                if (nav.backStack.last() == EditorPage.Code) nav.push(EditorPage.SourcePreview)
+                            openCodeEditor = {
+                                if (nav.backStack.last() == EditorPage.Code) nav.push(EditorPage.CodeEditor)
                             },
                         )
                     }
@@ -168,9 +206,9 @@ internal class EditorScreen {
                             if (nav.backStack.last() == EditorPage.HookTemplate) nav.pop()
                         }
                     }
-                    entry<EditorPage.SourcePreview> {
-                        SourcePreview(activity, nav.backStack.last() == EditorPage.SourcePreview) {
-                            if (nav.backStack.last() == EditorPage.SourcePreview) nav.pop()
+                    entry<EditorPage.CodeEditor> {
+                        CodeEditor(activity, saved, nav.backStack.last() == EditorPage.CodeEditor) {
+                            if (nav.backStack.last() == EditorPage.CodeEditor) nav.pop()
                         }
                     }
                 }
@@ -185,14 +223,13 @@ internal class EditorScreen {
         active: Boolean,
         openAttachments: () -> Unit,
         openHookTemplate: () -> Unit,
-        openSourcePreview: () -> Unit,
+        openCodeEditor: () -> Unit,
     ) {
         LaunchedEffect(code) {
             snapshotFlow { code.text.toString() }.drop(1).collect { failure = null }
         }
         val dirty = activity.dirty()
         val focus = LocalDialogFocus.current
-        val cursor = remember { FocusRequester() }
         val delete = remember { FocusRequester() }
         val reload = remember { FocusRequester() }
         var leave by remember { mutableStateOf(false) }
@@ -225,14 +262,11 @@ internal class EditorScreen {
                     activity.startActivity(Intent(activity, NativeCompilerPluginActivity::class.java))
                 }
             }
-            TextField(
-                state = code,
-                inputTransformation = InputTransformation.maxLengthReject(128 * 1024),
-                label = stringResource(R.string.source_language, doc.language.label),
-                modifier = Modifier.fillMaxWidth().focusRequester(cursor).testTag("source"),
-                textStyle = MiuixTheme.textStyles.body2.copy(fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 20.sp),
-                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 12, maxHeightInLines = 18),
-                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+            Caption(stringResource(R.string.source_language, doc.language.label), Modifier.padding(horizontal = 16.dp))
+            CodePreview(
+                source,
+                Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 360.dp)
+                    .testTag("source").clickable(onClick = openCodeEditor).verticalScroll(rememberScrollState()),
             )
             val state = when {
                 dirty -> stringResource(R.string.unsaved_changes)
@@ -254,8 +288,8 @@ internal class EditorScreen {
                         offset = next + 1
                     }
                     val end = source.indexOf('\n', offset).let { if (it == -1) source.length else it }
-                    cursor.requestFocus()
                     code.edit { selection = TextRange(offset + (column - 1).coerceIn(0, end - offset)) }
+                    openCodeEditor()
                 }
             }
             Group(stringResource(R.string.build_deploy)) {
@@ -270,11 +304,6 @@ internal class EditorScreen {
                         onClick = openHookTemplate,
                     )
                 }
-                Action(
-                    stringResource(R.string.source_preview),
-                    summary = stringResource(R.string.source_preview_summary),
-                    onClick = openSourcePreview,
-                )
                 Action(stringResource(R.string.save_source)) { activity.save() }
                 Action(stringResource(R.string.reload_saved_source), Modifier.focusRequester(reload)) {
                     if (dirty) {
@@ -344,16 +373,42 @@ internal class EditorScreen {
     }
 
     @Composable
-    private fun SourcePreview(activity: ScriptEditorActivity, active: Boolean, back: () -> Unit) {
-        val scroll = rememberScrollState()
-        ScopePage(stringResource(R.string.source_preview_title), onBack = back, active = active) {
-            Caption(
-                stringResource(R.string.source_preview_hint),
-                Modifier.padding(horizontal = 16.dp),
-            )
-            CodePreview(
-                activity.getSource(),
-                Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(scroll),
+    private fun CodeEditor(activity: ScriptEditorActivity, doc: Document, active: Boolean, back: () -> Unit) {
+        val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+        var editor by remember { mutableStateOf<CodeEditor?>(null) }
+        BackHandler(enabled = active, onBack = back)
+        Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                TextButton(stringResource(android.R.string.ok), onClick = back)
+                Text(doc.language.label, modifier = Modifier.weight(1f))
+                TextButton("↶", onClick = { editor?.undo() })
+                TextButton("↷", onClick = { editor?.redo() })
+                BarButton(MiuixIcons.Symbol.Save, stringResource(R.string.save_source)) {
+                    if (activity.save()) back()
+                }
+            }
+            failure?.let { Caption(it) }
+            AndroidView(
+                modifier = Modifier.weight(1f).fillMaxWidth().testTag("codeEditor"),
+                factory = { context ->
+                    CodeEditor(context).apply {
+                        if (dark) setColorScheme(SchemeDarcula())
+                        setEditorLanguage(ScriptLanguage())
+                        setText(this@EditorScreen.source)
+                        val position = text.indexer.getCharPosition(code.selection.start.coerceAtMost(text.length))
+                        setSelection(position.line, position.column)
+                        subscribeEvent(ContentChangeEvent::class.java) { _, _ ->
+                            if (text.length > 128 * 1024) {
+                                post { if (text.length > 128 * 1024) setText(this@EditorScreen.source) }
+                                return@subscribeEvent
+                            }
+                            this@EditorScreen.source = text.toString()
+                            failure = null
+                        }
+                        editor = this
+                    }
+                },
+                onRelease = { it.release() },
             )
         }
     }
@@ -362,7 +417,7 @@ internal class EditorScreen {
     private fun CodePreview(source: String, modifier: Modifier = Modifier) {
         val colors = MiuixTheme.colorScheme
         Card(modifier = modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
-            SelectionContainer {
+            Box {
                 Text(
                     highlightCode(source, colors.primary, colors.onSurfaceVariantSummary, colors.secondary),
                     style = MiuixTheme.textStyles.body2.copy(

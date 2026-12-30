@@ -121,10 +121,6 @@
     <string name="hook_template_preview_hint">只读预览，可选择文本或上下滑动；点击插入后加入当前源码。</string>
     <string name="insert_hook_template">插入到源码</string>
     <string name="hook_template_insert_failed">无法插入 Hook 模板：%1$s</string>
-    <string name="source_preview">源码预览</string>
-    <string name="source_preview_summary">只读语法着色视图，不弹出输入法</string>
-    <string name="source_preview_title">源码预览</string>
-    <string name="source_preview_hint">只读预览，可选择文本或上下滑动；返回编辑页后再修改源码。</string>
     <string name="unsaved_changes">有未保存的修改。</string>
     <string name="source_compiled">当前源码已编译。</string>
     <string name="source_saved">源码已保存，尚无匹配的编译产物。</string>
