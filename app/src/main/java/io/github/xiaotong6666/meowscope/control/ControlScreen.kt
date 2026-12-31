@@ -88,17 +88,20 @@ internal class ControlScreen {
     }
 
     fun attach(activity: ControlActivity, local: Boolean, deleted: Boolean) {
+        val intent = activity.intent
+        val requested = intent.getStringExtra("section")
+        val section = ControlSection.entries.firstOrNull { it.name == requested }
+        val start = when {
+            deleted -> ControlPage.Overview
+            section != null && section != ControlSection.Connection && actions.containsKey(section) -> ControlPage.Detail(section)
+            intent.getBooleanExtra("openDeployment", false) -> ControlPage.Detail(ControlSection.Deployment)
+            else -> ControlPage.Overview
+        }
         activity.setScopeContent {
-            val nav = rememberNavController<ControlPage>(ControlPage.Overview)
+            val nav = rememberNavController<ControlPage>(start)
             var initial by rememberSaveable { mutableStateOf(true) }
             LaunchedEffect(nav) {
                 if (initial && !deleted) {
-                    val section = ControlSection.entries.firstOrNull { it.name == activity.intent.getStringExtra("section") }
-                    if (section != null && section != ControlSection.Connection && actions.containsKey(section)) {
-                        nav.push(ControlPage.Detail(section))
-                    } else if (activity.intent.getBooleanExtra("openDeployment", false)) {
-                        nav.push(ControlPage.Detail(ControlSection.Deployment))
-                    }
                     actions[ControlSection.Connection]?.firstOrNull()?.second?.run()
                 }
                 initial = false
@@ -124,7 +127,7 @@ internal class ControlScreen {
                     }
                 }
                 entry<ControlPage.Detail>(swipeDismiss = swipe) { page ->
-                    ScopePage(stringResource(page.section.title), onBack = { if (nav.backStack.last() == page) nav.pop() }, active = nav.backStack.last() == page) {
+                    ScopePage(stringResource(page.section.title), onBack = { if (nav.backStack.last() == page && !nav.pop()) activity.finish() }, active = nav.backStack.last() == page) {
                         if (page.section == ControlSection.Scope || page.section == ControlSection.Startup || page.section == ControlSection.Inspection || (page.section == ControlSection.Deployment && mode != 0)) PackageField()
                         if (page.section != ControlSection.Scope) Target()
                         when (page.section) {
