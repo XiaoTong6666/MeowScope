@@ -94,9 +94,12 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.FilePackage
@@ -639,7 +642,7 @@ internal class EditorScreen {
                     editor?.redo()
                 }
             }
-            Action(stringResource(R.string.ui_find) + " / " + stringResource(R.string.ui_replace)) {
+            Action(stringResource(R.string.ui_find_replace)) {
                 tools = false
                 dialog = 1
             }
@@ -684,46 +687,65 @@ internal class EditorScreen {
             dialog = 0
             error = null
         }
-        fun findNext() {
+        fun match(replace: Boolean) {
             val view = editor ?: return
             if (find.isEmpty()) return
-            val index = source.indexOf(find, view.cursor.right).let { if (it < 0) source.indexOf(find) else it }
+            val from = if (replace) view.cursor.left else view.cursor.right
+            val index = source.indexOf(find, from).let { if (it < 0) source.indexOf(find) else it }
             if (index < 0) {
                 error = activity.getString(R.string.ui_not_found)
-            } else {
-                close()
-                selectRange(view, index, index + find.length)
+                return
             }
+            if (replace) {
+                if (code.length - find.length + replacement.length > 128 * 1024) {
+                    error = activity.getString(R.string.file_too_large)
+                    return
+                }
+                code.replace(index, index + find.length, replacement)
+            }
+            selectRange(view, index, index + if (replace) replacement.length else find.length)
+            close()
         }
-        GlassDialog(show = dialog != 0, title = stringResource(if (dialog == 2) R.string.ui_goto else R.string.ui_find), backdrop = null, onDismissRequest = ::close) {
-            if (dialog == 2) {
-                Field(stringResource(R.string.ui_line), "line", number, limit = 8) { number = it }
-                Action(stringResource(R.string.ui_goto)) {
-                    val line = number.toIntOrNull() ?: 0
-                    if (line in 1..code.lineCount) {
-                        close()
-                        editor?.setSelection(line - 1, 0)
-                    } else {
-                        error = activity.getString(R.string.ui_invalid_line)
+
+        GlassDialog(show = dialog == 1, backdrop = null, onDismissRequest = ::close) {
+            Column(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Text(stringResource(R.string.ui_find_replace), style = MiuixTheme.textStyles.title3, modifier = Modifier.padding(horizontal = 40.dp))
+                    IconButton(onClick = ::close, modifier = Modifier.align(Alignment.CenterEnd)) {
+                        Symbol(MiuixIcons.Symbol.Add, stringResource(R.string.cancel), Modifier.size(20.dp).rotate(45f), tint = colors.onSurfaceVariantSummary)
                     }
                 }
-            } else {
-                Field(stringResource(R.string.ui_find), "find", find) { find = it }
-                Field(stringResource(R.string.ui_replace), "replace", replacement) { replacement = it }
-                Action(stringResource(R.string.ui_next), enabled = find.isNotEmpty(), onClick = ::findNext)
-                Action(stringResource(R.string.ui_replace), enabled = find.isNotEmpty()) {
-                    val view = editor ?: return@Action
-                    val from = view.cursor.left
-                    val i = source.indexOf(find, from).let { if (it < 0) source.indexOf(find) else it }
-                    if (i < 0) {
-                        error = activity.getString(R.string.ui_not_found)
-                    } else if (code.length - find.length + replacement.length > 128 * 1024) {
-                        error = activity.getString(R.string.file_too_large)
-                    } else {
-                        code.replace(i, i + find.length, replacement)
-                        selectRange(view, i, i + replacement.length)
-                        close()
+                Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Field(stringResource(R.string.ui_find), "find", find) {
+                        find = it
+                        error = null
                     }
+                    Field(stringResource(R.string.ui_replace_with), "replace", replacement) {
+                        replacement = it
+                        error = null
+                    }
+                    error?.let { Text(it, color = colors.error, style = MiuixTheme.textStyles.body2) }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val enabled = dialog == 1 && find.isNotEmpty()
+                    GlassDialogButton(onClick = { match(true) }, enabled = enabled, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.ui_replace), style = MiuixTheme.textStyles.button)
+                    }
+                    GlassDialogButton(onClick = { match(false) }, enabled = enabled, role = GlassDialogButtonRole.Primary, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.ui_next), style = MiuixTheme.textStyles.button)
+                    }
+                }
+            }
+        }
+        GlassDialog(show = dialog == 2, title = stringResource(R.string.ui_goto), backdrop = null, onDismissRequest = ::close) {
+            Field(stringResource(R.string.ui_line), "line", number, limit = 8) { number = it }
+            Action(stringResource(R.string.ui_goto)) {
+                val line = number.toIntOrNull() ?: 0
+                if (line in 1..code.lineCount) {
+                    close()
+                    editor?.setSelection(line - 1, 0)
+                } else {
+                    error = activity.getString(R.string.ui_invalid_line)
                 }
             }
             error?.let { Caption(it) }

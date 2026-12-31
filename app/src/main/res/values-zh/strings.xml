@@ -549,9 +549,11 @@
     <string name="ui_pause">暂停</string>
     <string name="ui_clear">清空</string>
     <string name="ui_copy">复制</string>
+    <string name="ui_find_replace">查找和替换</string>
+    <string name="ui_replace_with">替换为</string>
     <string name="ui_find">查找</string>
     <string name="ui_replace">替换</string>
-    <string name="ui_next">下一个</string>
+    <string name="ui_next">查找下一个</string>
     <string name="ui_goto">跳转到行</string>
     <string name="ui_line">行号</string>
     <string name="ui_format">整理缩进</string>
