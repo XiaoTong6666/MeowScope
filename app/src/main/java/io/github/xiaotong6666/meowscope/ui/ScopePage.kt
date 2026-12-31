@@ -1,6 +1,7 @@
 package io.github.xiaotong6666.meowscope.ui
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -83,6 +84,7 @@ import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.pagerGestureOverride
 import top.yukonga.miuix.kmp.utils.springAnimateToPage
+import kotlin.math.abs
 
 internal enum class Tab(@StringRes val label: Int, val symbol: VariableSymbol) {
     Home(R.string.tab_home, MiuixIcons.Symbol.HomeScreen),
@@ -155,7 +157,12 @@ internal fun MainPager(
             requested = index
             scope.launch {
                 try {
-                    pager.springAnimateToPage(index)
+                    // A full-distance spring briefly shows every tab between the two destinations.
+                    if (abs(index - pager.currentPage) > 1) {
+                        with(pager) { scroll(MutatePriority.UserInput) { updateCurrentPage(index) } }
+                    } else {
+                        pager.springAnimateToPage(index)
+                    }
                 } finally {
                     if (requested == index) requested = null
                 }

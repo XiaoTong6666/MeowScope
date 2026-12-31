@@ -554,9 +554,11 @@
     <string name="ui_pause">Pause</string>
     <string name="ui_clear">Clear</string>
     <string name="ui_copy">Copy</string>
+    <string name="ui_find_replace">Find and replace</string>
+    <string name="ui_replace_with">Replace with</string>
     <string name="ui_find">Find</string>
     <string name="ui_replace">Replace</string>
-    <string name="ui_next">Next</string>
+    <string name="ui_next">Find next</string>
     <string name="ui_goto">Go to line</string>
     <string name="ui_line">Line number</string>
     <string name="ui_format">Reindent code</string>
