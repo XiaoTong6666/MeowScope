@@ -158,7 +158,7 @@ git submodule update --init --recursive
 ./gradlew lspApiCompatibilityCheck
 ```
 
-Version codes are the full Git commit count and version names are `1.<count>`. Use a full clone. Debug and Release APKs use the Android debug signing configuration. CI restores the project key from the base64 `ANDROID_DEBUG_KEYSTORE` secret; published builds fail if it is missing. Every main-branch push publishes a `v<count>` nightly prerelease with one universal main APK and four optional ABI-specific compiler APKs, plus `SHA256SUMS`. Pull requests build and check artifacts without publishing or accessing the signing secret.
+Version codes are the full Git commit count and version names are `1.<count>`. Use a full clone. Debug and Release APKs use the Android debug signing configuration. CI restores the project key from the base64 `ANDROID_DEBUG_KEYSTORE` secret; published builds fail if it is missing. Every main-branch push publishes a `v<count>` nightly release with one universal main APK and four optional ABI-specific compiler APKs, plus `SHA256SUMS`. Release notes include the latest commit's full message. Pull requests build and check artifacts without publishing or accessing the signing secret.
 
 Java formatting uses Spotless with Palantir Java Format, import ordering, unused import removal and annotation formatting. Run `./gradlew format` to apply Java/Kotlin formatting or `./gradlew spotlessCheck` to check it. Generated files and upstream submodules are excluded.
 
