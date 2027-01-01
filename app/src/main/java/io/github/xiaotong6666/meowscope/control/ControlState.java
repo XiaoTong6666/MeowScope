@@ -26,6 +26,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.net.Uri;
 import android.os.*;
+import android.os.Process;
 import io.github.libxposed.service.*;
 import io.github.xiaotong6666.meowscope.R;
 import io.github.xiaotong6666.meowscope.bundle.ArtifactVerifier;
@@ -141,11 +142,21 @@ public final class ControlState {
     private volatile boolean startupUnconfirmed;
     private long scopeRevision;
     private final Object visibility = new Object();
+    private final ArrayDeque<String> connectionLog = new ArrayDeque<>();
+    private final Map<String, String> visibilityStates = new HashMap<>();
+    private List<String> visibilityScope;
+    private long visibilityRefreshes, lastVisibilityReport;
     private final ExecutorService events = Executors.newSingleThreadExecutor();
     private static final Uri REGISTRATION_URI = Uri.parse("content://" + AUTHORITY + "/registration");
 
     private ControlState(Context context) {
         this.context = context;
+        connectionEvent(
+                "controller_started sdk=" + Build.VERSION.SDK_INT + " uid=" + Process.myUid()
+                        + " pid=" + Process.myPid() + " version="
+                        + io.github.xiaotong6666.meowscope.BuildConfig.VERSION_NAME
+                        + " apk=" + context.getApplicationInfo().sourceDir,
+                null);
         StartupStopStore restored = null;
         try {
             restored = new StartupStopStore(context);
@@ -162,12 +173,16 @@ public final class ControlState {
                     scopeRevision++;
                     invalidatePendingScopes();
                 }
+                connectionEvent("framework_bound connection=" + System.identityHashCode(bound), null);
                 events.execute(() -> {
                     try {
                         pulse();
                         pruneDeadStartupStops();
                         pumpRevocations();
-                    } catch (RuntimeException ignored) {
+                    } catch (RuntimeException failure) {
+                        connectionEvent(
+                                "framework_initialization_failed connection=" + System.identityHashCode(bound),
+                                failure);
                     }
                 });
             }
@@ -180,6 +195,7 @@ public final class ControlState {
                     clearTargets();
                     invalidatePendingScopes();
                 }
+                connectionEvent("framework_disconnected connection=" + System.identityHashCode(dead), null);
             }
         });
     }
@@ -268,29 +284,129 @@ public final class ControlState {
     }
 
     private boolean grantVisibility(String pkg) {
-        synchronized (visibility) {
-            if (!framework().getScope().contains(pkg)) return false;
-            context.grantUriPermission(pkg, REGISTRATION_URI, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        String before = visibilityDetails(pkg);
+        boolean report = visibilityChanged(pkg, before);
+        if (report) connectionEvent("visibility_begin package=" + pkg + " " + before, null);
+        try {
+            synchronized (visibility) {
+                if (!framework().getScope().contains(pkg)) {
+                    connectionEvent("visibility_skipped package=" + pkg + " reason=not_in_scope", null);
+                    return false;
+                }
+                context.grantUriPermission(pkg, REGISTRATION_URI, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
+            // This is a diagnostic snapshot. Concurrent revocation still governs registration admission.
+            String after = visibilityDetails(pkg);
+            if (visibilityChanged(pkg, after) || report)
+                connectionEvent("visibility_grant_returned package=" + pkg + " " + after, null);
             return true;
+        } catch (RuntimeException failure) {
+            connectionEvent("visibility_failed package=" + pkg, failure);
+            throw failure;
         }
     }
 
-    public void pulse() {
-        for (String pkg : framework().getScope()) {
+    private boolean visibilityChanged(String pkg, String details) {
+        synchronized (connectionLog) {
+            return !details.equals(visibilityStates.put(pkg, details));
+        }
+    }
+
+    private String visibilityDetails(String pkg) {
+        try {
+            var packages = context.getPackageManager();
+            var app = packages.getApplicationInfo(pkg, 0);
+            String query = Build.VERSION.SDK_INT >= 33
+                    ? Boolean.toString(packages.canPackageQuery(pkg, MODULE))
+                    : "unavailable_before_api33";
+            return "targetUid=" + app.uid + " targetSdk=" + app.targetSdkVersion + " canQueryController=" + query;
+        } catch (Exception | LinkageError failure) {
+            return "visibilityProbe=" + failure.getClass().getName();
+        }
+    }
+
+    private void connectionEvent(String message, Throwable failure) {
+        String line = SystemClock.elapsedRealtime() + " " + message;
+        if (failure != null) line += " error=" + failure;
+        line = line.replace('\n', ' ').replace('\r', ' ');
+        if (line.length() > 1024) line = line.substring(0, 1024);
+        synchronized (connectionLog) {
+            if (connectionLog.size() == 64) connectionLog.removeFirst();
+            connectionLog.addLast(line);
+        }
+        if (failure == null) android.util.Log.i("meowscope-connect", line);
+        else android.util.Log.w("meowscope-connect", line, failure);
+    }
+
+    public ArrayList<String> connectionDiagnostics() {
+        synchronized (connectionLog) {
+            return new ArrayList<>(connectionLog);
+        }
+    }
+
+    private void refreshVisibility() {
+        long start = SystemClock.elapsedRealtime();
+        List<String> scope = framework().getScope();
+        boolean report;
+        long refresh;
+        synchronized (connectionLog) {
+            refresh = ++visibilityRefreshes;
+            report = !scope.equals(visibilityScope) || start - lastVisibilityReport >= 30000;
+            if (report) {
+                visibilityScope = new ArrayList<>(scope);
+                lastVisibilityReport = start;
+                visibilityStates.keySet().retainAll(scope);
+            }
+        }
+        if (report) connectionEvent("visibility_scope count=" + scope.size() + " packages=" + scope, null);
+        for (String pkg : scope) {
             try {
                 grantVisibility(pkg);
             } catch (IllegalArgumentException uninstalled) {
                 android.util.Log.i("meowscope-control", "Scope package disappeared before visibility grant: " + pkg);
             }
         }
-        if (!framework()
-                .getRemotePreferences(GROUP)
-                .edit()
-                .putString("epoch", UUID.randomUUID().toString())
-                .commit()) throw new IllegalStateException("Config notification commit failed");
+        if (report)
+            connectionEvent(
+                    "visibility_refreshed count=" + scope.size() + " refresh=" + refresh + " durationMs="
+                            + (SystemClock.elapsedRealtime() - start),
+                    null);
+    }
+
+    public void pulse() {
+        String stage = "visibility";
+        try {
+            connectionEvent("pulse_begin", null);
+            refreshVisibility();
+            stage = "preferences";
+            if (!framework()
+                    .getRemotePreferences(GROUP)
+                    .edit()
+                    .putString("epoch", UUID.randomUUID().toString())
+                    .commit()) throw new IllegalStateException("Config notification commit failed");
+            connectionEvent("pulse_complete", null);
+        } catch (RuntimeException failure) {
+            connectionEvent("pulse_failed stage=" + stage, failure);
+            throw failure;
+        }
     }
 
     public Bundle register(Bundle input, int callerUid, int callerPid) throws Exception {
+        connectionEvent("register_received uid=" + callerUid + " pid=" + callerPid, null);
+        try {
+            Bundle result = registerTarget(input, callerUid, callerPid);
+            connectionEvent(
+                    "register_accepted uid=" + callerUid + " pid=" + callerPid + " package="
+                            + input.getString("package") + " instance=" + input.getString("instance"),
+                    null);
+            return result;
+        } catch (Exception | LinkageError failure) {
+            connectionEvent("register_failed uid=" + callerUid + " pid=" + callerPid, failure);
+            throw failure;
+        }
+    }
+
+    private Bundle registerTarget(Bundle input, int callerUid, int callerPid) throws Exception {
         if (input == null || input.size() > 11) throw new SecurityException("Invalid registration");
         if (input.containsKey("startTicks")
                 && (!(input.get("startTicks") instanceof Long) || input.getLong("startTicks") <= 0))
@@ -316,12 +432,21 @@ public final class ControlState {
                 || !Arrays.asList(packages).contains(pkg)
                 || !sdk.getScope().contains(pkg)) throw new SecurityException("Caller is not an authorized target");
         boolean injected = false;
+        String reportedState = "not_reported";
         for (HookedTarget target : sdk.getRunningTargets())
             if (target.getUid() == callerUid
                     && target.getPid() == callerPid
-                    && target.getProcessName().equals(process)
-                    && target.getState() == HookedTarget.State.UP_TO_DATE) injected = true;
-        if (!injected) throw new SecurityException("Caller is not a current injected process");
+                    && target.getProcessName().equals(process)) {
+                reportedState = target.getState().name();
+                if (target.getState() == HookedTarget.State.UP_TO_DATE) injected = true;
+            }
+        if (!injected) {
+            connectionEvent(
+                    "register_injection_rejected uid=" + callerUid + " pid=" + callerPid + " process=" + process
+                            + " instance=" + instance + " state=" + reportedState,
+                    null);
+            throw new SecurityException("Caller is not a current injected process");
+        }
         IBinder binder = input.getBinder("endpoint");
         if (binder == null) throw new SecurityException("Missing endpoint");
         Bundle identity = reply("OK", "");
@@ -397,6 +522,13 @@ public final class ControlState {
 
     public Bundle inventory() {
         framework();
+        // Scope can also change in the framework manager while this controller remains bound.
+        // Discovery repairs visibility without changing the epoch of already connected targets.
+        try {
+            refreshVisibility();
+        } catch (RuntimeException failure) {
+            connectionEvent("visibility_refresh_failed", failure);
+        }
         refreshDebugTargets();
         ArrayList<Bundle> registered = new ArrayList<>();
         synchronized (targets) {
@@ -1507,6 +1639,7 @@ public final class ControlState {
         b.putInt("api", sdk.getApiVersion());
         b.putInt("startupSdk", 1);
         b.putStringArrayList("scope", new ArrayList<>(sdk.getScope()));
+        b.putStringArrayList("connectionDiagnostics", connectionDiagnostics());
         return b;
     }
 

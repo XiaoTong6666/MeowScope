@@ -32,7 +32,21 @@ public final class LspNativeHost {
         if (retiring) throw new IllegalStateException("Framework generation is retiring");
         if (loaded) return;
         attempted = true;
-        System.load(new File(nativeDirectory, "libmeowscope_native.so").getAbsolutePath());
+        File library = nativeDirectory == null ? null : new File(nativeDirectory, "libmeowscope_native.so");
+        if (library == null || !library.isFile()) {
+            String message =
+                    "NATIVE_RESTART_REQUIRED: restart target after updating MeowScope; module library=" + library;
+            try {
+                android.util.Log.w(
+                        "meowscope-connect",
+                        "native_load_unavailable uid=" + android.os.Process.myUid() + " pid="
+                                + android.os.Process.myPid() + " " + message);
+            } catch (Throwable ignored) {
+                // Diagnostics cannot replace the restart instruction.
+            }
+            throw new IllegalStateException(message);
+        }
+        System.load(library.getAbsolutePath());
         loaded = true;
     }
 

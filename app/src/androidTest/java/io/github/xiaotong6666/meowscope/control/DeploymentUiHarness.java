@@ -30,6 +30,7 @@ import io.github.xiaotong6666.meowscope.R;
 import io.github.xiaotong6666.meowscope.ui.ComposeUi;
 import io.github.xiaotong6666.meowscope.ui.UiNavigation;
 import java.io.*;
+import java.lang.reflect.Field;
 import java.util.*;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicReference;
@@ -135,19 +136,23 @@ public final class DeploymentUiHarness {
 
     /** Waits for the Activity's actual worker to restore the clicked control, not merely main-loop idle. */
     private void click(String text) throws Exception {
-        new UiNavigation(instrumentation).prepare(activity, text);
+        var navigation = new UiNavigation(instrumentation);
+        navigation.prepare(activity, text);
         main(() -> {
             var button = button(text);
             if (!button.isEnabled()) throw new AssertionError("UI operation still pending: " + text);
             if (!button.performClick()) throw new AssertionError("UI click not handled: " + text);
             return null;
         });
+        Field busy = ControlActivity.class.getDeclaredField("actionBusy");
+        busy.setAccessible(true);
         long deadline = SystemClock.elapsedRealtime() + 18000;
-        while (!main(() -> button(text).isEnabled())) {
+        while (main(() -> busy.getBoolean(activity))) {
             if (SystemClock.elapsedRealtime() >= deadline)
                 throw new AssertionError("UI worker did not return: " + text + " text=" + visibleText());
             Thread.sleep(30);
         }
+        navigation.settle();
     }
 
     private void prepareActivity() throws Exception {

@@ -788,6 +788,26 @@ public final class ControlInstrumentation extends Instrumentation {
                 finish(Activity.RESULT_OK, ScopeHandoffHarness.execute(this));
                 return;
             }
+            if ("native-update-delayed".equals(phase)) {
+                finish(Activity.RESULT_OK, NativeUpdateDeviceHarness.delayed(this, helperArguments));
+                return;
+            }
+            if ("native-update-probe".equals(phase)) {
+                finish(Activity.RESULT_OK, NativeUpdateDeviceHarness.run(this));
+                return;
+            }
+            if ("connection-review".equals(phase)) {
+                finish(Activity.RESULT_OK, ConnectionReviewHarness.run(this, helperArguments));
+                return;
+            }
+            if ("registration-diagnostics".equals(phase)) {
+                finish(Activity.RESULT_OK, RegistrationDiagnosticsDeviceHarness.run(this, helperArguments));
+                return;
+            }
+            if ("registration-recovery".equals(phase)) {
+                finish(Activity.RESULT_OK, ScopeHandoffHarness.registrationRecovery(this));
+                return;
+            }
             if ("import-cancel".equals(phase) || "observe".equals(phase)) {
                 Bundle helper = ImportCancellationInstrumentation.run(this, helperArguments);
                 finish(Activity.RESULT_OK, helper);

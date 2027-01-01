@@ -18,6 +18,9 @@
 
 package io.github.xiaotong6666.meowscope.control;
 
+import static io.github.xiaotong6666.meowscope.protocol.ControlProtocol.GROUP;
+import static io.github.xiaotong6666.meowscope.protocol.ControlProtocol.MODULE;
+
 import android.app.Instrumentation;
 import android.os.Binder;
 import android.os.Bundle;
@@ -36,6 +39,9 @@ final class ScopeHandoffHarness {
         final XposedService service;
         final List<IXposedScopeCallback> callbacks = new ArrayList<>();
         volatile Runnable versionRead;
+        volatile Runnable scopeRead;
+        volatile RuntimeException scopeFailure;
+        volatile List<String> scope = Collections.emptyList();
 
         Framework() throws Exception {
             Binder binder = new Binder();
@@ -52,6 +58,12 @@ final class ScopeHandoffHarness {
                                 if (action != null) action.run();
                                 return 102;
                             case "getScope":
+                                if (scopeFailure != null) throw scopeFailure;
+                                List<String> snapshot = scope;
+                                Runnable read = scopeRead;
+                                scopeRead = null;
+                                if (read != null) read.run();
+                                return snapshot;
                             case "getRunningTargets":
                                 return Collections.emptyList();
                             case "requestRemotePreferences":
@@ -110,8 +122,7 @@ final class ScopeHandoffHarness {
         events.submit(() -> {}).get(5, TimeUnit.SECONDS);
     }
 
-    private Bundle run(Instrumentation instrumentation) throws Exception {
-        ControlState state = ControlState.get(instrumentation.getTargetContext());
+    private XposedService framework(ControlState state) throws Exception {
         XposedService original;
         long until = SystemClock.elapsedRealtime() + 10000;
         do {
@@ -120,12 +131,73 @@ final class ScopeHandoffHarness {
             Thread.sleep(50);
         } while (SystemClock.elapsedRealtime() < until);
         check(original != null, "Original framework connection unavailable");
+        drain(state);
+        return original;
+    }
+
+    private Bundle run(Instrumentation instrumentation) throws Exception {
+        ControlState state = ControlState.get(instrumentation.getTargetContext());
+        XposedService original = framework(state);
         XposedServiceHelper.OnServiceListener listener =
                 (XposedServiceHelper.OnServiceListener) field(XposedServiceHelper.class, null, "mListener");
         Framework first = new Framework(), second = new Framework(), third = new Framework();
         try {
+            first.scopeFailure = new IllegalStateException("Injected scope read failure");
             listener.onServiceBind(first.service);
             drain(state);
+            check(
+                    state.connectionDiagnostics().stream()
+                            .anyMatch(line -> line.contains("pulse_failed stage=visibility")
+                                    && line.contains("Injected scope read failure")),
+                    "Connection initialization failure was lost");
+            first.scopeFailure = null;
+            listener.onServiceBind(first.service);
+            drain(state);
+            List<String> recovery = state.connectionDiagnostics();
+            check(
+                    recovery.get(recovery.size() - 1).contains("pulse_complete"),
+                    "Connection recovery did not finish discovery");
+            check(
+                    state.info().getStringArrayList("connectionDiagnostics") != null,
+                    "Framework status omitted connection diagnostics");
+            first.scopeFailure = new IllegalStateException("Injected discovery failure");
+            code(state.inventory(), "OK");
+            check(
+                    state.connectionDiagnostics().stream()
+                            .anyMatch(line -> line.contains("visibility_refresh_failed")
+                                    && line.contains("Injected discovery failure")),
+                    "Discovery failure was lost");
+            first.scopeFailure = null;
+            String epoch = first.service.getRemotePreferences(GROUP).getString("epoch", null);
+            first.scope = Collections.singletonList(MODULE);
+            code(state.inventory(), "OK");
+            check(
+                    state.connectionDiagnostics().stream()
+                            .anyMatch(line -> line.contains("visibility_grant_returned package=" + MODULE + " ")),
+                    "External scope change did not refresh visibility");
+            check(
+                    epoch != null
+                            && epoch.equals(
+                                    first.service.getRemotePreferences(GROUP).getString("epoch", null)),
+                    "Discovery changed the connected target epoch");
+            first.scopeRead = () -> first.scope = Collections.emptyList();
+            code(state.inventory(), "OK");
+            check(
+                    state.connectionDiagnostics().stream()
+                            .anyMatch(line -> line.contains("visibility_skipped package=" + MODULE)
+                                    && line.contains("reason=not_in_scope")),
+                    "Discovery granted visibility after scope removal");
+            try {
+                state.register(null, android.os.Process.myUid(), android.os.Process.myPid());
+                throw new AssertionError("Malformed registration was accepted");
+            } catch (SecurityException expected) {
+                check("Invalid registration".equals(expected.getMessage()), "Registration rejection changed");
+            }
+            check(
+                    state.connectionDiagnostics().stream()
+                            .anyMatch(line ->
+                                    line.contains("register_failed uid=") && line.contains("Invalid registration")),
+                    "Registration rejection was lost");
             Bundle old = state.requestScope(PACKAGE);
             code(old, "PENDING");
             check(first.callbacks.size() == 1, "Original request not sent exactly once");
@@ -157,6 +229,9 @@ final class ScopeHandoffHarness {
             code(dying, "PENDING");
             listener.onServiceDied(third.service);
             code(state.scopeResult(dying.getString("requestId")), "UNKNOWN");
+            check(
+                    state.connectionDiagnostics().stream().anyMatch(line -> line.contains("framework_disconnected")),
+                    "Disconnected framework diagnostics unavailable");
             listener.onServiceBind(first.service);
             drain(state);
             Bundle recovered = state.requestScope(PACKAGE);
@@ -180,5 +255,65 @@ final class ScopeHandoffHarness {
 
     static Bundle execute(Instrumentation instrumentation) throws Exception {
         return new ScopeHandoffHarness().run(instrumentation);
+    }
+
+    static Bundle registrationRecovery(Instrumentation instrumentation) throws Exception {
+        return new ScopeHandoffHarness().recoverRegistration(instrumentation);
+    }
+
+    private Bundle recoverRegistration(Instrumentation instrumentation) throws Exception {
+        String pkg = MODULE + ".testtarget";
+        ControlState state = ControlState.get(instrumentation.getTargetContext());
+        XposedService sdk = framework(state);
+        check(!sdk.getScope().contains(pkg), "Fresh target must start outside scope");
+        String epoch = sdk.getRemotePreferences(GROUP).getString("epoch", null);
+        Bundle ready = new Bundle();
+        ready.putString("stream", "DEPLOYMENT REGISTRATION_WAITING\n");
+        instrumentation.sendStatus(0, ready);
+
+        HookedTarget running = null;
+        long until = SystemClock.elapsedRealtime() + 30000;
+        do {
+            for (HookedTarget target : sdk.getRunningTargets())
+                if (pkg.equals(target.getProcessName()) && target.getState() == HookedTarget.State.UP_TO_DATE)
+                    running = target;
+            if (running != null) break;
+            Thread.sleep(100);
+        } while (SystemClock.elapsedRealtime() < until);
+        check(running != null, "Fresh target was not injected after external scope approval");
+        boolean blocked = android.os.Build.VERSION.SDK_INT >= 33
+                && !instrumentation.getTargetContext().getPackageManager().canPackageQuery(pkg, MODULE);
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            check(
+                    blocked,
+                    "Fresh target already sees the controller; discovery regression precondition was not achieved");
+        Bundle registered = null;
+        until = SystemClock.elapsedRealtime() + 10000;
+        do {
+            ArrayList<Bundle> targets = state.inventory().getParcelableArrayList("targets");
+            for (Bundle target : targets) if (pkg.equals(target.getString("package"))) registered = target;
+            if (registered != null) break;
+            Thread.sleep(100);
+        } while (SystemClock.elapsedRealtime() < until);
+        check(registered != null, "Discovery did not recover target registration");
+        check(registered.getInt("pid") == running.getPid(), "Discovery restarted the target process");
+        check(field(ControlState.class, state, "service") == sdk, "Discovery replaced the framework connection");
+        check(
+                epoch != null && epoch.equals(sdk.getRemotePreferences(GROUP).getString("epoch", null)),
+                "Discovery reset existing registration leases");
+        Bundle description;
+        do {
+            description = state.route("describe", registered);
+        } while ("WAITING_FOR_TARGET".equals(description.getString("code")) && SystemClock.elapsedRealtime() < until);
+        code(description, "OK");
+        check(
+                registered.getString("instance").equals(description.getString("instance")),
+                "Authenticated target description changed instance");
+        Bundle result = new Bundle();
+        result.putString(
+                "stream",
+                "DEPLOYMENT REGISTRATION_RECOVERY PASS checks=" + checks + " targetPid=" + running.getPid()
+                        + " visibilityBlocked=" + blocked + "\n");
+        return result;
     }
 }

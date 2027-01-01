@@ -242,6 +242,10 @@ public final class ControlActivity extends ComponentActivity {
             return getString(
                     R.string.connection_details, info.getInt("api"), info.getStringArrayList("scope"), list.size());
         });
+        action(Connection, R.string.connection_diagnostics, () -> {
+            var lines = ControlState.get(this).connectionDiagnostics();
+            return lines.isEmpty() ? getString(R.string.connection_diagnostics_empty) : String.join("\n", lines);
+        });
         action(Scope, R.string.request_scope, () -> {
             Bundle request = ControlState.get(this).requestScope(deployment.packageInput);
             if (request.getString("requestId") == null) return deployment.display(request);

@@ -326,6 +326,8 @@ SPDX-License-Identifier: Apache-2.0
     <string name="selected_bundle">已选择的 .dexs</string>
     <string name="refresh_targets">刷新连接与目标</string>
     <string name="connection_details">LSP API %1$d\n已授权：%2$s\n已就绪目标：%3$d</string>
+    <string name="connection_diagnostics">连接诊断</string>
+    <string name="connection_diagnostics_empty">尚无连接记录，请刷新连接或启动已授权目标。</string>
     <string name="request_scope">申请目标作用域</string>
     <string name="scope_pending">授权请求仍待用户处理，请在 LSP 通知中确认；授权后需重启尚未注入的目标。</string>
     <string name="remove_scope">移除目标作用域</string>

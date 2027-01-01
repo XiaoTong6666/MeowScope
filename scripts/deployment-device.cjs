@@ -17,7 +17,7 @@
  */
 
 'use strict';
-const {spawnSync}=require('child_process');
+const {spawn,spawnSync}=require('child_process');
 const fs=require('fs'),path=require('path');
 const [root,sdk,serial,cli,reportTag]=process.argv.slice(2);
 const adb=path.join(sdk,'platform-tools/adb'),transcript=[];
@@ -30,7 +30,7 @@ if(!/^[A-Za-z0-9_.-]+$/.test(report)) throw new Error('Invalid report name');
 const cliKind=path.posix.basename(cli)==='lspctl'?'lspctl':'legacy';
 const preconfigured=process.env.MEOWSCOPE_EXISTING_MODULE==='1';
 transcript.push(`serial=${serial} cliKind=${cliKind} cli=${cli}`);
-let scopeConfigured=false;
+let scopeConfigured=false, originalScope;
 function run(args,timeout=60000,select=text=>text) {
   const result=spawnSync(adb,['-s',serial,...args],{encoding:'utf8',timeout});
   const output=select((result.stdout||'')+(result.stderr||'')); transcript.push(output); process.stdout.write(output);
@@ -64,14 +64,69 @@ function configureScope(includeSecondary=false) {
     if(!scoped.includes('Successfully')) throw new Error('Scope setup failed');
   }
 }
+function scopeSnapshot() {
+  const state=JSON.parse(run(['shell','su','-c',`${cli} scope --json ls ${modulePkg}`]));
+  if(!state.success || !Array.isArray(state.data)) throw new Error('Cannot snapshot framework scope');
+  return state.data.map(row=> {
+    if(!/^[A-Za-z][A-Za-z0-9_.]*$/.test(row.APP_PACKAGE) || !Number.isInteger(row.USER_ID) || row.USER_ID<0)
+      throw new Error('Invalid framework scope entry');
+    return row.APP_PACKAGE+'/'+row.USER_ID;
+  }).sort();
+}
+function restoreScope() {
+  const current=scopeSnapshot();
+  for(const [action,packages] of [
+    ['add',originalScope.filter(pkg=>!current.includes(pkg))],
+    ['rm',current.filter(pkg=>!originalScope.includes(pkg))]
+  ]) {
+    if(!packages.length) continue;
+    const result=run(['shell','su','-c',`${cli} scope ${action} ${modulePkg} ${packages.join(' ')}`]);
+    if(!result.includes('Successfully')) throw new Error('Scope restoration failed');
+  }
+  if(JSON.stringify(scopeSnapshot())!==JSON.stringify(originalScope)) throw new Error('Original scope was not restored');
+}
+function registrationRecovery() {
+  const dir=path.join(root,'build/reports/deployment-device'); fs.mkdirSync(dir,{recursive:true});
+  const outputFile=path.join(dir,report+'-registration.txt'),fd=fs.openSync(outputFile,'w');
+  // Keep the same controller alive while the host grants scope and starts the fresh target.
+  const child=spawn(adb,['-s',serial,'shell','am','instrument','-w','-e','phase','registration-recovery',
+    modulePkg+'.test/'+modulePkg+'.control.ControlInstrumentation'],{stdio:['ignore',fd,fd]});
+  fs.closeSync(fd);
+  let complete=false;
+  function waitFor(marker,timeout) {
+    const until=Date.now()+timeout,delay=new Int32Array(new SharedArrayBuffer(4));
+    while(Date.now()<until) {
+      const output=fs.readFileSync(outputFile,'utf8');
+      if(output.includes('DEPLOYMENT FAIL')) throw new Error(output);
+      if(output.includes(marker)) return output;
+      Atomics.wait(delay,0,0,100);
+    }
+    throw new Error('Registration recovery timed out: '+fs.readFileSync(outputFile,'utf8'));
+  }
+  try {
+    waitFor('DEPLOYMENT REGISTRATION_WAITING',20000);
+    configureScope();
+    run(['shell','am','start','-W','-n',target+'/'+target+'.MainActivity']);
+    const output=waitFor('DEPLOYMENT REGISTRATION_RECOVERY PASS',45000);
+    transcript.push(output); process.stdout.write(output);
+    complete=true;
+  } finally { if(!complete) child.kill(); }
+}
 try {
   if(!/^\/[A-Za-z0-9_./-]+$/.test(cli)) throw new Error('Invalid LSP CLI path');
+  if(!preconfigured && cliKind==='legacy') originalScope=scopeSnapshot();
   // This fixture owns no user data. A fresh package prevents old URI grants/queries from masking discovery bugs.
   const installed=run(['shell','pm','list','packages',target]);
   if(installed.split(/\r?\n/).includes('package:'+target)) run(['uninstall',target]);
+  if(!preconfigured && cliKind==='legacy')
+    run(['shell','su','-c',`${cli} scope rm ${modulePkg} ${target}/0`]);
   for(const apk of ['test-target/build/outputs/apk/debug/test-target-debug.apk','app/build/outputs/apk/debug/app-debug.apk','app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk']) run(['install','-r',path.join(apkRoot,apk)]);
   if(withSecondary) run(['install','-r',path.join(apkRoot,secondaryApk)]);
-  if(!preconfigured) { enableModule(); configureScope(withSecondary); scopeConfigured=true; }
+  if(!preconfigured) {
+    enableModule(); scopeConfigured=true;
+    if(cliKind==='legacy') registrationRecovery();
+    configureScope(withSecondary);
+  }
   else transcript.push('Using Manager-authorized existing module/scope; developer CLI is not invoked.');
   if(withSecondary) run(['shell','am','force-stop',secondary]);
   run(['shell','am','force-stop',target]); run(['shell','am','force-stop',modulePkg]);
@@ -98,9 +153,10 @@ try {
 
 } catch(error) { transcript.push(String(error)); console.error(error.message); process.exitCode=1; }
 finally {
-  // Restore the existing regression scope; product scope requests never invoke this CLI.
+  // Restore the snapshot even if uninstall, installation or module enable failed.
   try {
-    if(scopeConfigured) configureScope();
+    if(originalScope) restoreScope();
+    else if(scopeConfigured) configureScope();
     else if(preconfigured) {
       const restored=run(['shell','am','instrument','-w','-e','phase','scopeSetup',modulePkg+'.test/'+modulePkg+'.control.ControlInstrumentation'],45000);
       if(!restored.includes('DEPLOYMENT PASS phase=scopeSetup')) throw new Error('Standard SDK test scope restoration was not confirmed');

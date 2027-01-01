@@ -43,6 +43,15 @@ public final class MeowScopeModule extends XposedModule {
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
         processName = param.getProcessName();
+        android.util.Log.i(
+                "meowscope-connect",
+                "module_loaded sdk=" + android.os.Build.VERSION.SDK_INT
+                        + " uid=" + android.os.Process.myUid() + " pid=" + android.os.Process.myPid()
+                        + " process=" + processName + " version="
+                        + io.github.xiaotong6666.meowscope.BuildConfig.VERSION_NAME
+                        + " moduleUid=" + getModuleApplicationInfo().uid
+                        + " nativeDir=" + getModuleApplicationInfo().nativeLibraryDir
+                        + " apk=" + getModuleApplicationInfo().sourceDir);
         int appId = android.os.Process.myUid() % 100000;
         if (appId >= 90000) {
             try {
@@ -120,6 +129,12 @@ public final class MeowScopeModule extends XposedModule {
                                 }
                             }
                         } catch (Throwable failure) {
+                            android.util.Log.w(
+                                    "meowscope-connect",
+                                    "target_registration stage=endpoint_setup package=" + param.getPackageName()
+                                            + " process=" + processName + " apk="
+                                            + getModuleApplicationInfo().sourceDir,
+                                    failure);
                             log(
                                     Log.ERROR,
                                     "meowscope-control",

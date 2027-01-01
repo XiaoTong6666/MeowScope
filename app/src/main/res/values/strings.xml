@@ -329,6 +329,8 @@ SPDX-License-Identifier: Apache-2.0
     <string name="selected_bundle">Selected .dexs file</string>
     <string name="refresh_targets">Refresh connection and targets</string>
     <string name="connection_details">LSP API %1$d\nAuthorized apps · %2$s\nReady targets · %3$d</string>
+    <string name="connection_diagnostics">Connection diagnostics</string>
+    <string name="connection_diagnostics_empty">No connection records yet. Refresh the connection or launch an authorized target.</string>
     <string name="request_scope">Request target scope</string>
     <string name="scope_pending">Confirm the pending request in the LSP notification. Restart any target that has not loaded the module after approval.</string>
     <string name="remove_scope">Remove target from scope</string>

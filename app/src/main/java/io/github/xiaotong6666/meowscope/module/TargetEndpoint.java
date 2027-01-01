@@ -120,7 +120,8 @@ final class TargetEndpoint extends IScriptEndpoint.Stub {
         this.debugIdentity = debugIdentity == null ? null : new Bundle(debugIdentity);
         int moduleUid = module.getModuleApplicationInfo().uid;
         if (debugIdentity == null) {
-            controllerUid = moduleUid;
+            // One cached module ApplicationInfo may be shared across installed Android users.
+            controllerUid = Process.myUid() / 100000 * 100000 + moduleUid % 100000;
         } else {
             // The framework may cache ApplicationInfo from a different installed user.
             // The broker resolves the controller for this actual target user through PMS.
@@ -132,8 +133,9 @@ final class TargetEndpoint extends IScriptEndpoint.Stub {
             controllerUid = verifiedUid;
         }
         packages = context.getPackageManager();
-        controllerSignatures = signatures(packages.getPackageArchiveInfo(
-                module.getModuleApplicationInfo().sourceDir, android.content.pm.PackageManager.GET_SIGNATURES));
+        // Framework ApplicationInfo may still name the removed APK after a controller update.
+        // The loaded module's signing certificate is captured by the build, independently of that path.
+        controllerSignatures = Collections.singleton(ControllerSignature.VALUE);
         manager = runtime.manager;
         prefs = module.getRemotePreferences(GROUP);
         prefs.registerOnSharedPreferenceChangeListener(listener);
@@ -142,8 +144,12 @@ final class TargetEndpoint extends IScriptEndpoint.Stub {
 
     private void register(Context context) {
         if (!accepting || controller != null) return;
+        registrationAttempts++;
+        String stage = "identity";
         try (RuntimeScope.Internal ignored = RuntimeScope.internal()) {
+            if (registrationAttempts == 1) registrationEvent(context, "begin", null);
             if (debugIdentity != null) {
+                stage = "isolated_broker";
                 Bundle input = new Bundle();
                 input.putString("instance", instance);
                 input.putBinder("endpoint", asBinder());
@@ -151,24 +157,73 @@ final class TargetEndpoint extends IScriptEndpoint.Stub {
                 if (result == null || !result.getBoolean("registered"))
                     throw new IllegalStateException("Isolated registration not acknowledged");
                 rememberController(debugProcessService);
+                registrationEvent(context, "connected_broker", null);
                 return;
             }
             Bundle input = identity();
             input.putBinder("endpoint", asBinder());
             Bundle result;
+            stage = "provider_acquire";
             // An unstable client cannot make Android kill the target when the controller dies during registration.
             try (ContentProviderClient provider = context.getContentResolver()
                     .acquireUnstableContentProviderClient(Uri.parse("content://" + AUTHORITY))) {
                 if (provider == null) throw new IllegalStateException("Controller provider not visible yet");
+                stage = "provider_call";
                 result = provider.call("register", null, input);
             }
+            stage = "lease response=" + (result == null ? "null" : result.getString("code"));
             IBinder lease = result == null ? null : result.getBinder("lease");
-            if (lease != null) {
-                rememberController(lease);
-            }
+            if (lease == null) throw new IllegalStateException("Controller registration returned no lease");
+            stage = "lease_link";
+            rememberController(lease);
+            lastRegistrationFailure = null;
+            registrationEvent(context, controller == lease ? "connected" : "lease_gone", null);
         } catch (Exception | LinkageError error) {
             // Registration is retried; no script is deployed merely because a process was injected.
-            android.util.Log.d("meowscope-control", "Registration pending: " + error);
+            try (RuntimeScope.Internal ignored = RuntimeScope.internal()) {
+                String failure = stage + " " + error.getClass().getName();
+                long now = SystemClock.elapsedRealtime();
+                if (!failure.equals(lastRegistrationFailure) || now - lastRegistrationReport >= 30000) {
+                    lastRegistrationFailure = failure;
+                    lastRegistrationReport = now;
+                    registrationEvent(context, stage, error);
+                }
+            }
+        }
+    }
+
+    private long registrationAttempts, lastRegistrationReport;
+    private String lastRegistrationFailure;
+
+    private void registrationEvent(Context context, String stage, Throwable failure) {
+        try (RuntimeScope.Internal ignored = RuntimeScope.internal()) {
+            String message = "target_registration stage=" + stage + " attempt=" + registrationAttempts
+                    + " sdk=" + Build.VERSION.SDK_INT + " uid=" + Process.myUid() + " pid=" + Process.myPid()
+                    + " controllerUid=" + controllerUid + " package=" + target.packageName()
+                    + " process=" + target.processName() + " instance=" + instance
+                    + " contextPackage=" + context.getPackageName()
+                    + " version=" + io.github.xiaotong6666.meowscope.BuildConfig.VERSION_NAME;
+            if (debugIdentity == null) {
+                try {
+                    var app = packages.getApplicationInfo(MODULE, 0);
+                    message += " controllerPackageUid=" + app.uid + " controllerEnabled=" + app.enabled;
+                } catch (Exception | LinkageError probe) {
+                    message += " controllerPackageProbe=" + probe.getClass().getName();
+                }
+                try {
+                    var provider = packages.resolveContentProvider(AUTHORITY, 0);
+                    message += provider == null
+                            ? " provider=null"
+                            : " provider=" + provider.packageName + " providerUid=" + provider.applicationInfo.uid
+                                    + " exported=" + provider.exported + " enabled=" + provider.enabled;
+                } catch (Exception | LinkageError probe) {
+                    message += " providerProbe=" + probe.getClass().getName();
+                }
+            }
+            if (failure == null) android.util.Log.i("meowscope-connect", message);
+            else android.util.Log.w("meowscope-connect", message, failure);
+        } catch (Throwable ignored) {
+            // A failed diagnostic must not cancel the only periodic registration task.
         }
     }
 

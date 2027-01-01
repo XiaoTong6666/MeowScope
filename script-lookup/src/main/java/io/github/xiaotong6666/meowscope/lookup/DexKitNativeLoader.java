@@ -54,8 +54,21 @@ public final class DexKitNativeLoader {
                     }
                     return loadedFrom;
                 } catch (LinkageError | SecurityException error) {
-                    throw new LookupException(
-                            LookupException.Code.NATIVE_LOAD_FAILED, "Cannot load module DexKit native library", error);
+                    String message = "Cannot load module DexKit native library";
+                    if (moduleNativeDirectory != null && !new File(moduleNativeDirectory).isDirectory())
+                        message =
+                                "NATIVE_RESTART_REQUIRED: restart target after updating MeowScope; module native directory="
+                                        + moduleNativeDirectory;
+                    try {
+                        android.util.Log.w(
+                                "meowscope-connect",
+                                "dexkit_load_failed uid=" + android.os.Process.myUid() + " pid="
+                                        + android.os.Process.myPid() + " " + message,
+                                error);
+                    } catch (Throwable ignoredLog) {
+                        // Preserve the native failure even if a raw framework hook intercepts logging.
+                    }
+                    throw new LookupException(LookupException.Code.NATIVE_LOAD_FAILED, message, error);
                 }
             }
         }
