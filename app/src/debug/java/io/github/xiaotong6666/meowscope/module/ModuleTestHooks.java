@@ -60,6 +60,110 @@ final class ModuleTestHooks {
 
     void onPackageReady(PackageReadyParam param, String processName) {
         if (!param.getPackageName().equals("io.github.xiaotong6666.meowscope.testtarget") || session != null) return;
+        try {
+            Class<?> probe =
+                    param.getClassLoader().loadClass("io.github.xiaotong6666.meowscope.testtarget.DeploymentProbe");
+            probe.getField("endpointState").set(null, (java.util.concurrent.Callable<android.os.Bundle>) () -> {
+                android.os.Bundle state = new android.os.Bundle();
+                var field = MeowScopeModule.class.getDeclaredField("endpoint");
+                field.setAccessible(true);
+                Object endpoint = field.get(module);
+                state.putInt("pid", android.os.Process.myPid());
+                state.putBoolean("endpoint", endpoint != null);
+                var runtimeField = MeowScopeModule.class.getDeclaredField("runtime");
+                runtimeField.setAccessible(true);
+                Object runtime = runtimeField.get(module);
+                var closed = ProcessRuntime.class.getDeclaredField("closed");
+                closed.setAccessible(true);
+                state.putBoolean("runtimeClosed", closed.getBoolean(runtime));
+                state.putInt("runtimeIdentity", System.identityHashCode(runtime));
+
+                if (endpoint != null) {
+                    var lease = TargetEndpoint.class.getDeclaredField("controller");
+                    lease.setAccessible(true);
+                    android.os.IBinder binder = (android.os.IBinder) lease.get(endpoint);
+                    state.putBoolean("leaseAlive", binder != null && binder.isBinderAlive());
+                    var preferences = TargetEndpoint.class.getDeclaredField("prefs");
+                    preferences.setAccessible(true);
+                    Object prefs = preferences.get(endpoint);
+                    for (var member : prefs.getClass().getDeclaredFields()) {
+                        if (!java.util.Map.class.isAssignableFrom(member.getType())
+                                && !java.util.Collection.class.isAssignableFrom(member.getType())) continue;
+                        member.setAccessible(true);
+                        Object value = member.get(prefs);
+                        java.util.Collection<?> entries = value instanceof java.util.Map<?, ?> map
+                                ? map.keySet()
+                                : value instanceof java.util.Collection<?> collection
+                                        ? collection
+                                        : java.util.List.of();
+                        synchronized (value) {
+                            long count = entries.stream()
+                                    .filter(key -> key
+                                                    instanceof
+                                                    android.content.SharedPreferences.OnSharedPreferenceChangeListener
+                                            && key.getClass().getName().startsWith(TargetEndpoint.class.getName()))
+                                    .count();
+                            if (count > 0) state.putLong("endpointListeners", count);
+                        }
+                    }
+                }
+                state.putLong(
+                        "registrationThreads",
+                        Thread.getAllStackTraces().keySet().stream()
+                                .filter(thread -> thread.getName().equals("meowscope-registration"))
+                                .count());
+                return state;
+            });
+            java.io.File fault = new java.io.File(param.getApplicationInfo().dataDir, "cache/endpoint-setup-fail-once");
+            if (fault.isFile() && fault.delete()) {
+                var armed = new java.util.concurrent.atomic.AtomicBoolean(true);
+                module.hook(Class.forName("android.app.ContextImpl").getDeclaredMethod("getPackageManager"))
+                        .setId("meowscope:fixture-endpoint-setup-failure")
+                        .setExceptionMode(io.github.libxposed.api.XposedInterface.ExceptionMode.PASSTHROUGH)
+                        .intercept(chain -> {
+                            boolean constructor = java.util.Arrays.stream(
+                                            Thread.currentThread().getStackTrace())
+                                    .anyMatch(frame -> frame.getClassName().equals(TargetEndpoint.class.getName())
+                                            && frame.getMethodName().equals("<init>"));
+                            if (constructor && armed.compareAndSet(true, false)) {
+                                Log.w(
+                                        "meowscope-lifecycle-probe",
+                                        "FAULT_INJECTED endpoint constructor getPackageManager once");
+                                throw new SecurityException("FIXTURE_ENDPOINT_SETUP_FAILURE_ONCE");
+                            }
+                            return chain.proceed();
+                        });
+            }
+            java.io.File startFault =
+                    new java.io.File(param.getApplicationInfo().dataDir, "cache/endpoint-start-fail-once");
+            if (startFault.isFile() && startFault.delete()) {
+                var armed = new java.util.concurrent.atomic.AtomicBoolean(true);
+                module.hook(java.util.concurrent.ScheduledThreadPoolExecutor.class.getDeclaredMethod(
+                                "scheduleWithFixedDelay",
+                                Runnable.class,
+                                long.class,
+                                long.class,
+                                java.util.concurrent.TimeUnit.class))
+                        .setId("meowscope:fixture-endpoint-start-failure")
+                        .setExceptionMode(io.github.libxposed.api.XposedInterface.ExceptionMode.PASSTHROUGH)
+                        .intercept(chain -> {
+                            boolean starting = java.util.Arrays.stream(
+                                            Thread.currentThread().getStackTrace())
+                                    .anyMatch(frame -> frame.getClassName().equals(TargetEndpoint.class.getName())
+                                            && frame.getMethodName().equals("start"));
+                            if (starting && armed.compareAndSet(true, false)) {
+                                Log.w(
+                                        "meowscope-lifecycle-probe",
+                                        "FAULT_INJECTED endpoint schedule after listener registration once");
+                                throw new java.util.concurrent.RejectedExecutionException(
+                                        "FIXTURE_ENDPOINT_START_FAILURE_ONCE");
+                            }
+                            return chain.proceed();
+                        });
+            }
+        } catch (Throwable failure) {
+            throw new IllegalStateException("Lifecycle fixture setup failed", failure);
+        }
         try (ZipFile apk = new ZipFile(module.getModuleApplicationInfo().sourceDir)) {
             var entry = apk.getEntry("assets/hello-runtime.dexs");
             if (entry == null) throw new IllegalStateException("Missing embedded fixture");

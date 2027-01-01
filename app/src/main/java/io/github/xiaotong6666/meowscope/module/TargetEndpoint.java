@@ -138,12 +138,28 @@ final class TargetEndpoint extends IScriptEndpoint.Stub {
         controllerSignatures = Collections.singleton(ControllerSignature.VALUE);
         manager = runtime.manager;
         prefs = module.getRemotePreferences(GROUP);
-        prefs.registerOnSharedPreferenceChangeListener(listener);
-        registration.scheduleWithFixedDelay(() -> register(context), 0, 2, TimeUnit.SECONDS);
+    }
+
+    void start(Context context) {
+        try {
+            prefs.registerOnSharedPreferenceChangeListener(listener);
+            registration.scheduleWithFixedDelay(() -> register(context), 0, 2, TimeUnit.SECONDS);
+        } catch (RuntimeException | Error failure) {
+            dispose();
+            throw failure;
+        }
     }
 
     private void register(Context context) {
-        if (!accepting || controller != null) return;
+        if (!accepting) return;
+        if (controller != null) {
+            try (RuntimeScope.Internal ignored = RuntimeScope.internal()) {
+                confirmController(context);
+            } catch (Throwable failure) {
+                registrationEvent(context, "lease_confirmation", failure);
+            }
+            return;
+        }
         registrationAttempts++;
         String stage = "identity";
         try (RuntimeScope.Internal ignored = RuntimeScope.internal()) {
@@ -156,7 +172,7 @@ final class TargetEndpoint extends IScriptEndpoint.Stub {
                 Bundle result = LspDebugProcess.request(debugProcessService, "register", input);
                 if (result == null || !result.getBoolean("registered"))
                     throw new IllegalStateException("Isolated registration not acknowledged");
-                rememberController(debugProcessService);
+                rememberController(debugProcessService, false);
                 registrationEvent(context, "connected_broker", null);
                 return;
             }
@@ -175,7 +191,7 @@ final class TargetEndpoint extends IScriptEndpoint.Stub {
             IBinder lease = result == null ? null : result.getBinder("lease");
             if (lease == null) throw new IllegalStateException("Controller registration returned no lease");
             stage = "lease_link";
-            rememberController(lease);
+            rememberController(lease, result.getInt("registrationLeaseSdk") == 1);
             lastRegistrationFailure = null;
             registrationEvent(context, controller == lease ? "connected" : "lease_gone", null);
         } catch (Exception | LinkageError error) {
@@ -228,6 +244,46 @@ final class TargetEndpoint extends IScriptEndpoint.Stub {
     }
 
     private IBinder.DeathRecipient controllerDeath;
+    private long nextControllerCheck;
+    private String controllerCheck;
+    private boolean controllerConfirmation;
+
+    private void confirmController(Context context) {
+        IBinder expected;
+        String check;
+        synchronized (this) {
+            if (!accepting
+                    || !controllerConfirmation
+                    || debugIdentity != null
+                    || controller == null
+                    || controllerCheck != null
+                    || SystemClock.elapsedRealtime() < nextControllerCheck) return;
+            expected = controller;
+            check = controllerCheck = UUID.randomUUID().toString();
+        }
+        try {
+            IRegistrationLease.Stub.asInterface(expected)
+                    .confirm(check, instance, asBinder(), new IControlReply.Stub() {
+                        @Override
+                        public void onReply(String callId, Bundle response) {
+                            try (RuntimeScope.Internal ignored = RuntimeScope.internal()) {
+                                if (Binder.getCallingUid() != controllerUid || !check.equals(callId)) return;
+                                synchronized (TargetEndpoint.this) {
+                                    if (!accepting || controller != expected || !check.equals(controllerCheck)) return;
+                                    controllerCheck = null;
+                                    nextControllerCheck = SystemClock.elapsedRealtime() + 30000;
+                                    if (response != null && response.getBoolean("registered")) return;
+                                    forgetController(expected);
+                                }
+                                registrationEvent(context, "registration_lost", null);
+                            }
+                        }
+                    });
+        } catch (RemoteException | RuntimeException failure) {
+            forgetController(expected);
+            registrationEvent(context, "lease_confirmation", failure);
+        }
+    }
 
     private synchronized void forgetController() {
         forgetController(controller);
@@ -239,6 +295,9 @@ final class TargetEndpoint extends IScriptEndpoint.Stub {
         IBinder.DeathRecipient death = controllerDeath;
         controller = null;
         controllerDeath = null;
+        controllerCheck = null;
+        nextControllerCheck = 0;
+        controllerConfirmation = false;
         if (old != null && death != null)
             try {
                 old.unlinkToDeath(death, 0);
@@ -246,10 +305,12 @@ final class TargetEndpoint extends IScriptEndpoint.Stub {
             }
     }
 
-    private synchronized void rememberController(IBinder lease) throws RemoteException {
+    private synchronized void rememberController(IBinder lease, boolean confirmation) throws RemoteException {
         if (!accepting) return;
         forgetController();
         controller = lease;
+        controllerConfirmation = confirmation;
+        nextControllerCheck = SystemClock.elapsedRealtime() + 30000;
         controllerDeath = () -> forgetController(lease);
         try {
             lease.linkToDeath(controllerDeath, 0);
@@ -783,19 +844,28 @@ final class TargetEndpoint extends IScriptEndpoint.Stub {
     }
 
     private void shutdown() {
+        dispose();
+        runtime.close();
+    }
+
+    /** Releases only this endpoint; a failed candidate must not close the shared script runtime. */
+    void dispose() {
         synchronized (exitGate) {
             accepting = false;
         }
         worker.shutdownNow();
         controls.shutdownNow();
-        runtime.close();
         synchronized (requests) {
             for (Request request : requests.values())
                 if ("QUEUED".equals(request.reply.getString("code"))) request.reply = reply("REVOKED", "");
         }
         registration.shutdownNow();
         forgetController();
-        prefs.unregisterOnSharedPreferenceChangeListener(listener);
+        try {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener);
+        } catch (RuntimeException failure) {
+            android.util.Log.w("meowscope-connect", "Endpoint listener cleanup failed", failure);
+        }
     }
 
     boolean retireForReload(Context context, long timeoutMillis) throws Exception {

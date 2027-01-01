@@ -26,6 +26,7 @@ public final class DeploymentProbe {
             startEntered = new java.util.concurrent.CountDownLatch(1),
             startRelease = new java.util.concurrent.CountDownLatch(1);
     public static volatile Callable<Boolean> unauthorized;
+    public static volatile Callable<android.os.Bundle> endpointState;
 
     public static String value(String input) {
         return "MEOWSCOPE_DEPLOYMENT_TARGET".concat(input);

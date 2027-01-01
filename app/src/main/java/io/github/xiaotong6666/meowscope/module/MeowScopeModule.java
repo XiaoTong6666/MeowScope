@@ -31,6 +31,9 @@ public final class MeowScopeModule extends XposedModule {
     private final ModuleTestHooks testHooks = new ModuleTestHooks(this);
     private TargetEndpoint endpoint;
     private boolean bootstrap;
+    private java.util.concurrent.ScheduledExecutorService endpointRetry;
+    private int endpointAttempts;
+    private java.util.concurrent.ScheduledFuture<?> endpointRetryTask;
     private HookHandle bootstrapHook;
     private volatile boolean retiring;
     private volatile boolean coldStart;
@@ -116,18 +119,8 @@ public final class MeowScopeModule extends XposedModule {
                         try (RuntimeScope.Internal ignored = RuntimeScope.internal()) {
                             ProcessRuntime process = runtime;
                             process.resources.applicationReady(chain.getThisObject());
-                            synchronized (MeowScopeModule.this) {
-                                if (!retiring && endpoint == null) {
-                                    endpoint = new TargetEndpoint(
-                                            (android.content.Context)
-                                                    chain.getArgs().get(0),
-                                            process,
-                                            this,
-                                            debugProcessService,
-                                            debugIdentity);
-                                    testHooks.onEndpoint(param.getPackageName(), loader, endpoint);
-                                }
-                            }
+                            initializeEndpoint(
+                                    (android.content.Context) chain.getArgs().get(0), process, loader);
                         } catch (Throwable failure) {
                             android.util.Log.w(
                                     "meowscope-connect",
@@ -146,6 +139,64 @@ public final class MeowScopeModule extends XposedModule {
             bootstrap = true;
         }
         return runtime;
+    }
+
+    /** Publication and retirement share this monitor; no registration producer precedes publication. */
+    private synchronized void initializeEndpoint(
+            android.content.Context context, ProcessRuntime process, ClassLoader loader) {
+        if (retiring || endpoint != null || runtime != process || endpointRetryTask != null) return;
+        TargetEndpoint candidate = null;
+        endpointAttempts++;
+        try (RuntimeScope.Internal ignored = RuntimeScope.internal()) {
+            candidate = new TargetEndpoint(context, process, this, debugProcessService, debugIdentity);
+            endpoint = candidate;
+            candidate.start(context);
+            try {
+                testHooks.onEndpoint(process.target.packageName(), loader, candidate);
+            } catch (Exception fixtureFailure) {
+                android.util.Log.w("meowscope-connect", "Endpoint fixture integration failed", fixtureFailure);
+            }
+            if (endpointRetry != null) {
+                endpointRetry.shutdown();
+                endpointRetry = null;
+            }
+        } catch (Throwable failure) {
+            if (endpoint == candidate) endpoint = null;
+            if (candidate != null) candidate.dispose();
+            boolean retry = failure instanceof RuntimeException
+                    && !(failure instanceof IllegalArgumentException)
+                    && endpointAttempts < 5;
+            if (retry) {
+                if (endpointRetry == null)
+                    endpointRetry = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(task -> {
+                        Thread thread = new Thread(task, "meowscope-endpoint-setup");
+                        thread.setDaemon(true);
+                        thread.setContextClassLoader(MeowScopeModule.class.getClassLoader());
+                        return thread;
+                    });
+                endpointRetryTask = endpointRetry.schedule(
+                        () -> {
+                            synchronized (MeowScopeModule.this) {
+                                endpointRetryTask = null;
+                                initializeEndpoint(context, process, loader);
+                            }
+                        },
+                        1L << (endpointAttempts - 1),
+                        java.util.concurrent.TimeUnit.SECONDS);
+            } else if (endpointRetry != null) {
+                endpointRetry.shutdown();
+                endpointRetry = null;
+            }
+            try {
+                android.util.Log.w(
+                        "meowscope-connect",
+                        "target_registration stage=endpoint_setup attempt=" + endpointAttempts + " retry=" + retry
+                                + " package=" + process.target.packageName(),
+                        failure);
+            } catch (Throwable ignoredLog) {
+                // Logging cannot cancel an already scheduled recovery.
+            }
+        }
     }
 
     @Override
@@ -193,17 +244,21 @@ public final class MeowScopeModule extends XposedModule {
 
     @Override
     public boolean onHotReloading(HotReloadingParam param) {
-        // Native v2 and the optional process broker cannot unregister all old callbacks.
-        if (retiring || debugIdentity != null || testHooks.active()) return false;
-        ProcessRuntime process = runtime;
-        android.app.Application application = process == null
-                ? null
-                : process.resources.application() instanceof android.app.Application app ? app : null;
-        if (process != null
-                && (application == null
-                        || endpoint == null
-                        || !process.finalLoaderMatches
-                        || process.target.classLoader() != application.getClassLoader())) return false;
+        ProcessRuntime process;
+        android.app.Application application;
+        synchronized (this) {
+            // Do not observe an endpoint between its publication and successful start/rollback.
+            if (retiring || debugIdentity != null || testHooks.active()) return false;
+            process = runtime;
+            application = process == null
+                    ? null
+                    : process.resources.application() instanceof android.app.Application app ? app : null;
+            if (process != null
+                    && (application == null
+                            || endpoint == null
+                            || !process.finalLoaderMatches
+                            || process.target.classLoader() != application.getClassLoader())) return false;
+        }
         if (!io.github.xiaotong6666.meowscope.nativebridge.LspNativeHost.prepareJavaReload()) return false;
         if (!DexKitNativeLoader.prepareJavaReload()) {
             io.github.xiaotong6666.meowscope.nativebridge.LspNativeHost.cancelJavaReload();
@@ -221,7 +276,16 @@ public final class MeowScopeModule extends XposedModule {
             };
             LspReloadState.validate(state, getClass().getClassLoader());
             param.setSavedInstanceState(state);
-            retiring = true;
+            synchronized (this) {
+                if (runtime != process || retiring) return false;
+                retiring = true;
+                if (endpointRetry != null) {
+                    if (endpointRetryTask != null) endpointRetryTask.cancel(false);
+                    endpointRetryTask = null;
+                    endpointRetry.shutdownNow();
+                    endpointRetry = null;
+                }
+            }
             if (bootstrapHook != null) {
                 bootstrapHook.unhook();
                 bootstrapHook = null;
@@ -287,7 +351,7 @@ public final class MeowScopeModule extends XposedModule {
                 lifecycle);
         runtime.resources.applicationReady(application);
         bootstrap = true; // Application.attach already happened; framework does not replay startup.
-        endpoint = new TargetEndpoint(application, runtime, this, null, null);
+        initializeEndpoint(application, runtime, application.getClassLoader());
         try {
             runtime.restoreReload(artifacts, states, param);
             if (artifacts.length == 0) param.getOldHookHandles().forEach(HookHandle::unhook);

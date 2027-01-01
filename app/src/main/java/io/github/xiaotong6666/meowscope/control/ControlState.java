@@ -126,7 +126,33 @@ public final class ControlState {
     private final Context context;
     private final Semaphore packageOperations = new Semaphore(1);
     private RootTraceSession rootTrace;
-    private final IBinder lease = new Binder();
+    private final IBinder lease = new IRegistrationLease.Stub() {
+        @Override
+        public boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+            try (io.github.xiaotong6666.meowscope.runtime.RuntimeScope.Internal ignored =
+                    io.github.xiaotong6666.meowscope.runtime.RuntimeScope.internal()) {
+                return super.onTransact(code, data, reply, flags);
+            }
+        }
+
+        @Override
+        public void confirm(String callId, String instance, IBinder endpoint, IControlReply callback)
+                throws RemoteException {
+            if (callId == null || callId.length() != 36 || instance == null || callback == null) return;
+            boolean registered;
+            synchronized (targets) {
+                Target target = targets.get(instance);
+                // Confirmation grants no authority: only the exact published endpoint can confirm its record.
+                registered = target != null
+                        && target.identity.getInt("uid") == Binder.getCallingUid()
+                        && (Binder.getCallingPid() == 0 || target.identity.getInt("pid") == Binder.getCallingPid())
+                        && target.endpoint.asBinder().equals(endpoint);
+            }
+            Bundle response = new Bundle();
+            response.putBoolean("registered", registered);
+            callback.onReply(callId, response);
+        }
+    };
     private final Map<String, Target> targets = new LinkedHashMap<>();
     private final Map<String, Bundle> scopes = new LinkedHashMap<>();
     private final Map<String, RevokeBatch> revocations = new LinkedHashMap<>();
@@ -167,6 +193,11 @@ public final class ControlState {
         XposedServiceHelper.registerListener(new XposedServiceHelper.OnServiceListener() {
             public void onServiceBind(XposedService bound) {
                 synchronized (targets) {
+                    if (service != null
+                            && LspProcessTransport.binder(service).equals(LspProcessTransport.binder(bound))) {
+                        connectionEvent("framework_duplicate_bind", null);
+                        return;
+                    }
                     clearTargets();
                     service = bound;
                     startupUnconfirmed = false;
@@ -517,6 +548,7 @@ public final class ControlState {
         }
         Bundle response = reply("OK", "");
         response.putBinder("lease", lease);
+        response.putInt("registrationLeaseSdk", 1);
         return response;
     }
 

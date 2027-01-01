@@ -37,7 +37,10 @@ public final class DeploymentProbeProvider extends ContentProvider {
                     != getContext().getPackageManager().getApplicationInfo("io.github.xiaotong6666.meowscope", 0).uid)
                 throw new SecurityException("Controller only");
             Bundle result = new Bundle();
-            if ("native-add".equals(method)) {
+            if ("endpoint-state".equals(method)) {
+                result = DeploymentProbe.endpointState == null ? new Bundle() : DeploymentProbe.endpointState.call();
+                result.putBoolean("bridgeReady", DeploymentProbe.endpointState != null);
+            } else if ("native-add".equals(method)) {
                 NativeProbe.load();
                 result.putInt("value", NativeProbe.add(1, 2));
             } else if ("bundle".equals(method)) {

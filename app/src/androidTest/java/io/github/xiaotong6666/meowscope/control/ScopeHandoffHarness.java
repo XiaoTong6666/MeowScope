@@ -153,6 +153,12 @@ final class ScopeHandoffHarness {
             first.scopeFailure = null;
             listener.onServiceBind(first.service);
             drain(state);
+            check(
+                    state.connectionDiagnostics()
+                            .get(state.connectionDiagnostics().size() - 1)
+                            .contains("framework_duplicate_bind"),
+                    "Repeated Binder was not idempotent");
+            state.pulse();
             List<String> recovery = state.connectionDiagnostics();
             check(
                     recovery.get(recovery.size() - 1).contains("pulse_complete"),

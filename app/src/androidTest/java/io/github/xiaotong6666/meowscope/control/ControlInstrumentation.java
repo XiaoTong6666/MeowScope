@@ -788,6 +788,10 @@ public final class ControlInstrumentation extends Instrumentation {
                 finish(Activity.RESULT_OK, ScopeHandoffHarness.execute(this));
                 return;
             }
+            if ("registration-lifecycle".equals(phase)) {
+                finish(Activity.RESULT_OK, RegistrationLifecycleHarness.run(this, helperArguments));
+                return;
+            }
             if ("native-update-delayed".equals(phase)) {
                 finish(Activity.RESULT_OK, NativeUpdateDeviceHarness.delayed(this, helperArguments));
                 return;
