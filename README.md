@@ -177,3 +177,9 @@ checks C/C++ diagnostics, packaging and native child process cleanup. Native and
 tests need an unlocked device.
 
 Source dependencies are pinned submodules. DexKit, EzXHelper, ECJ, Kotlin, R8 and dexlib2 use published packages. The Android Clang/LLD distribution uses pinned Termux binary packages and NDK assets. See [dependency provenance](third_party/UPSTREAM.md) and [optional framework patches](third_party/patches/README.md).
+
+## License
+
+Copyright 2026-2027 XiaoTong6666.
+
+MeowScope's original source code is licensed under the [Apache License, Version 2.0](LICENSE). Third-party components retain their respective copyrights and licenses. See [dependency provenance](third_party/UPSTREAM.md) and the license files under [third_party/notices](third_party/notices).
