@@ -25,6 +25,7 @@ import android.content.*;
 import android.net.Uri;
 import android.os.*;
 import io.github.libxposed.service.*;
+import io.github.xiaotong6666.meowscope.protocol.*;
 import java.lang.reflect.Field;
 import java.util.*;
 import java.util.concurrent.*;
@@ -159,6 +160,168 @@ final class RegistrationLifecycleHarness {
         emit("BIND_RECOVERED automatically=true authenticated=true target=" + after);
     }
 
+    private void lostConfirmation(boolean fixed) throws Exception {
+        Bundle before = connected();
+        Field leaseField = field(ControlState.class, "lease");
+        IBinder saved = (IBinder) leaseField.get(state);
+        var delivered = new CountDownLatch(1);
+        var droppedId = new java.util.concurrent.atomic.AtomicReference<String>();
+        var droppedReply = new java.util.concurrent.atomic.AtomicReference<IControlReply>();
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        IBinder transport = new IRegistrationLease.Stub() {
+            @Override
+            public void confirm(String id, String instance, IBinder endpoint, IControlReply callback)
+                    throws RemoteException {
+                if (calls.incrementAndGet() == 1) {
+                    droppedId.set(id);
+                    droppedReply.set(callback);
+                    delivered.countDown();
+                    return; // Deliberately lose one actual oneway acknowledgement; Binder stays alive.
+                }
+                IRegistrationLease.Stub.asInterface(saved).confirm(id, instance, endpoint, callback);
+            }
+        };
+        try {
+            leaseField.set(state, transport);
+            state.pulse();
+            before = connected();
+            emit("CONFIRMATION_ARMED target=" + before);
+            check(delivered.await(40, TimeUnit.SECONDS), "No real confirmation request");
+            Bundle pending = probe();
+            check(droppedId.get().equals(pending.getString("confirmation")), "Wrong in-flight request");
+            emit("CONFIRMATION_REPLY_DROPPED id=" + droppedId.get());
+            Thread.sleep(13000);
+            Bundle afterTimeout = probe();
+            check(
+                    afterTimeout.getBoolean("leaseAlive") && registered(),
+                    "Timeout incorrectly dropped healthy connection");
+            if (fixed) check(afterTimeout.getString("confirmation") == null, "Expired confirmation retained");
+            // A late negative result must not invalidate a newer request or the still-valid lease.
+            Bundle late = new Bundle();
+            late.putBoolean("registered", false);
+            if (fixed) {
+                droppedReply.get().onReply(droppedId.get(), late);
+                Thread.sleep(500);
+                check(probe().getBoolean("leaseAlive") && registered(), "Late acknowledgement invalidated connection");
+            }
+            var targets = (Map<?, ?>) field(ControlState.class, "targets").get(state);
+            var clear = ControlState.class.getDeclaredMethod("clearTargets");
+            clear.setAccessible(true);
+            synchronized (targets) {
+                clear.invoke(state);
+            }
+            long until = SystemClock.elapsedRealtime() + 45000;
+            while (!registered() && SystemClock.elapsedRealtime() < until) Thread.sleep(100);
+            if (!fixed) {
+                check(!registered() && calls.get() == 1, "Baseline did not remain stalled");
+                emit("CONFIRMATION_BASELINE_STALLED actualRequests=" + calls.get() + " target=" + probe());
+            } else {
+                check(registered() && calls.get() >= 2, "Lost reply permanently stopped confirmation");
+                Bundle after = connected();
+                check(
+                        before.getInt("pid") == after.getInt("pid")
+                                && before.getString("instance").equals(after.getString("instance")),
+                        "Recovery replaced target");
+                droppedReply.get().onReply(droppedId.get(), late);
+                Thread.sleep(500);
+                check(probe().getBoolean("leaseAlive"), "Old confirmation invalidated new lease");
+                emit("CONFIRMATION_RECOVERED actualRequests=" + calls.get() + " target=" + after);
+            }
+        } finally {
+            leaseField.set(state, saved);
+        }
+    }
+
+    private void lateConfirmation() throws Exception {
+        Bundle before = connected();
+        Field leaseField = field(ControlState.class, "lease");
+        IBinder saved = (IBinder) leaseField.get(state);
+        CountDownLatch oldArrived = new CountDownLatch(1), newArrived = new CountDownLatch(1);
+        var oldId = new java.util.concurrent.atomic.AtomicReference<String>();
+        var newId = new java.util.concurrent.atomic.AtomicReference<String>();
+        var oldReply = new java.util.concurrent.atomic.AtomicReference<IControlReply>();
+        var newReply = new java.util.concurrent.atomic.AtomicReference<IControlReply>();
+        IBinder oldLease = new IRegistrationLease.Stub() {
+            @Override
+            public void confirm(String id, String instance, IBinder endpoint, IControlReply reply) {
+                oldId.set(id);
+                oldReply.set(reply);
+                oldArrived.countDown();
+            }
+        };
+        IBinder newLease = new IRegistrationLease.Stub() {
+            @Override
+            public void confirm(String id, String instance, IBinder endpoint, IControlReply reply) {
+                newId.set(id);
+                newReply.set(reply);
+                newArrived.countDown();
+            }
+        };
+        try {
+            leaseField.set(state, oldLease);
+            state.pulse();
+            check(oldArrived.await(40, TimeUnit.SECONDS), "Old confirmation absent");
+            leaseField.set(state, newLease);
+            state.pulse();
+            check(newArrived.await(40, TimeUnit.SECONDS), "New confirmation absent after connection rebuild");
+            check(newId.get().equals(probe().getString("confirmation")), "New request not published");
+            Bundle negative = new Bundle();
+            negative.putBoolean("registered", false);
+            oldReply.get().onReply(oldId.get(), negative);
+            Thread.sleep(500);
+            Bundle retained = probe();
+            check(
+                    retained.getBoolean("leaseAlive") && newId.get().equals(retained.getString("confirmation")),
+                    "Old negative confirmation cleared the new lease/request " + retained);
+            Bundle positive = new Bundle();
+            positive.putBoolean("registered", true);
+            newReply.get().onReply(newId.get(), positive);
+            Thread.sleep(500);
+            check(
+                    probe().getBoolean("leaseAlive") && probe().getString("confirmation") == null,
+                    "New reply not accepted");
+            oldReply.get().onReply(oldId.get(), negative);
+            Thread.sleep(500);
+            check(probe().getBoolean("leaseAlive"), "Late old reply cleared acknowledged new lease");
+            Bundle after = connected();
+            check(
+                    before.getInt("pid") == after.getInt("pid")
+                            && before.getString("instance").equals(after.getString("instance")),
+                    "Process/instance changed");
+            emit("LATE_CONFIRMATION_IGNORED old=" + oldId.get() + " new=" + newId.get() + " target=" + after);
+        } finally {
+            leaseField.set(state, saved);
+        }
+    }
+
+    private void setupExhausted() throws Exception {
+        Bundle before = probe();
+        emit("SETUP_LIMIT_OBSERVATION initial=" + before);
+        long until = SystemClock.elapsedRealtime() + 25000;
+        Bundle after;
+        do {
+            after = probe();
+            if (after.getInt("setupAttempts") == 5) break;
+            Thread.sleep(100);
+        } while (SystemClock.elapsedRealtime() < until);
+        check(
+                after.getInt("setupAttempts") == 5
+                        && after.getInt("injectedFailures") == 5
+                        && after.getInt("failureBudget") == 0,
+                "Five failures not reached " + after);
+        // The fault budget is exhausted: this same dependency now succeeds if called.
+        Thread.sleep(12000);
+        after = probe();
+        check(after.getInt("pid") == before.getInt("pid") && !after.getBoolean("runtimeClosed"), "Runtime changed");
+        check(
+                after.getInt("setupAttempts") == 5
+                        && !after.getBoolean("endpoint")
+                        && !after.getBoolean("retryPending")
+                        && after.getLong("registrationThreads") == 0,
+                "Terminal setup unexpectedly resumed " + after);
+        emit("SETUP_TERMINAL_CONFIRMED dependencyRestored=true after12s=" + after);
+    }
+
     private void externalScope() throws Exception {
         XposedService service = sdk();
         check(!service.getScope().contains(TARGET), "Target must begin outside scope");
@@ -221,6 +384,10 @@ final class RegistrationLifecycleHarness {
         check(test.sdk() != null, "Real framework unavailable");
         test.drain();
         switch (arguments.getString("action", "bind-failure")) {
+            case "lost-confirmation" -> test.lostConfirmation(true);
+            case "lost-confirmation-baseline" -> test.lostConfirmation(false);
+            case "late-confirmation" -> test.lateConfirmation();
+            case "setup-exhausted" -> test.setupExhausted();
             case "bind-failure" -> test.bindFailure();
             case "external-scope" -> test.externalScope();
             case "inspect-endpoint" -> test.inspectEndpoint();

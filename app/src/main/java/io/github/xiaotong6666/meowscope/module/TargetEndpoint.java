@@ -246,20 +246,34 @@ final class TargetEndpoint extends IScriptEndpoint.Stub {
     private IBinder.DeathRecipient controllerDeath;
     private long nextControllerCheck;
     private String controllerCheck;
+    private long controllerCheckDeadline;
+    private int controllerCheckTimeouts;
     private boolean controllerConfirmation;
 
     private void confirmController(Context context) {
         IBinder expected;
         String check;
+        boolean timedOut = false;
         synchronized (this) {
-            if (!accepting
-                    || !controllerConfirmation
-                    || debugIdentity != null
-                    || controller == null
-                    || controllerCheck != null
-                    || SystemClock.elapsedRealtime() < nextControllerCheck) return;
+            if (!accepting || !controllerConfirmation || debugIdentity != null || controller == null) return;
+            long now = SystemClock.elapsedRealtime();
+            if (controllerCheck != null) {
+                if (now < controllerCheckDeadline) return;
+                // A missing reply says nothing about admission or Binder death. Retain the lease.
+                controllerCheck = null;
+                controllerCheckDeadline = 0;
+                controllerCheckTimeouts = Math.min(controllerCheckTimeouts + 1, 5);
+                nextControllerCheck = now + Math.min(300000L, 30000L << (controllerCheckTimeouts - 1));
+                timedOut = true;
+            }
+            if (!timedOut && now < nextControllerCheck) return;
             expected = controller;
-            check = controllerCheck = UUID.randomUUID().toString();
+            check = timedOut ? null : (controllerCheck = UUID.randomUUID().toString());
+            if (!timedOut) controllerCheckDeadline = now + 10000;
+        }
+        if (timedOut) {
+            registrationEvent(context, "lease_confirmation_timeout", null);
+            return;
         }
         try {
             IRegistrationLease.Stub.asInterface(expected)
@@ -271,6 +285,8 @@ final class TargetEndpoint extends IScriptEndpoint.Stub {
                                 synchronized (TargetEndpoint.this) {
                                     if (!accepting || controller != expected || !check.equals(controllerCheck)) return;
                                     controllerCheck = null;
+                                    controllerCheckDeadline = 0;
+                                    controllerCheckTimeouts = 0;
                                     nextControllerCheck = SystemClock.elapsedRealtime() + 30000;
                                     if (response != null && response.getBoolean("registered")) return;
                                     forgetController(expected);
@@ -280,7 +296,10 @@ final class TargetEndpoint extends IScriptEndpoint.Stub {
                         }
                     });
         } catch (RemoteException | RuntimeException failure) {
-            forgetController(expected);
+            synchronized (this) {
+                if (controller != expected || !check.equals(controllerCheck)) return;
+                forgetController(expected);
+            }
             registrationEvent(context, "lease_confirmation", failure);
         }
     }
@@ -296,6 +315,8 @@ final class TargetEndpoint extends IScriptEndpoint.Stub {
         controller = null;
         controllerDeath = null;
         controllerCheck = null;
+        controllerCheckDeadline = 0;
+        controllerCheckTimeouts = 0;
         nextControllerCheck = 0;
         controllerConfirmation = false;
         if (old != null && death != null)

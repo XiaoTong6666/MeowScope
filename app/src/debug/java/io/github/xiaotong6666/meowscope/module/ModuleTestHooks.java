@@ -61,6 +61,8 @@ final class ModuleTestHooks {
     void onPackageReady(PackageReadyParam param, String processName) {
         if (!param.getPackageName().equals("io.github.xiaotong6666.meowscope.testtarget") || session != null) return;
         try {
+            var failureBudget = new java.util.concurrent.atomic.AtomicInteger();
+            var injectedFailures = new java.util.concurrent.atomic.AtomicInteger();
             Class<?> probe =
                     param.getClassLoader().loadClass("io.github.xiaotong6666.meowscope.testtarget.DeploymentProbe");
             probe.getField("endpointState").set(null, (java.util.concurrent.Callable<android.os.Bundle>) () -> {
@@ -70,6 +72,16 @@ final class ModuleTestHooks {
                 Object endpoint = field.get(module);
                 state.putInt("pid", android.os.Process.myPid());
                 state.putBoolean("endpoint", endpoint != null);
+                var attempts = MeowScopeModule.class.getDeclaredField("endpointAttempts");
+                attempts.setAccessible(true);
+                var retry = MeowScopeModule.class.getDeclaredField("endpointRetryTask");
+                retry.setAccessible(true);
+                synchronized (module) {
+                    state.putInt("setupAttempts", attempts.getInt(module));
+                    state.putBoolean("retryPending", retry.get(module) != null);
+                }
+                state.putInt("failureBudget", failureBudget.get());
+                state.putInt("injectedFailures", injectedFailures.get());
                 var runtimeField = MeowScopeModule.class.getDeclaredField("runtime");
                 runtimeField.setAccessible(true);
                 Object runtime = runtimeField.get(module);
@@ -83,6 +95,12 @@ final class ModuleTestHooks {
                     lease.setAccessible(true);
                     android.os.IBinder binder = (android.os.IBinder) lease.get(endpoint);
                     state.putBoolean("leaseAlive", binder != null && binder.isBinderAlive());
+                    var check = TargetEndpoint.class.getDeclaredField("controllerCheck");
+                    check.setAccessible(true);
+                    synchronized (endpoint) {
+                        state.putString("confirmation", (String) check.get(endpoint));
+                    }
+
                     var preferences = TargetEndpoint.class.getDeclaredField("prefs");
                     preferences.setAccessible(true);
                     Object prefs = preferences.get(endpoint);
@@ -115,8 +133,11 @@ final class ModuleTestHooks {
                 return state;
             });
             java.io.File fault = new java.io.File(param.getApplicationInfo().dataDir, "cache/endpoint-setup-fail-once");
-            if (fault.isFile() && fault.delete()) {
-                var armed = new java.util.concurrent.atomic.AtomicBoolean(true);
+            java.io.File repeatedFault =
+                    new java.io.File(param.getApplicationInfo().dataDir, "cache/endpoint-setup-fail-five");
+            if (repeatedFault.isFile() && repeatedFault.delete()) failureBudget.set(5);
+            else if (fault.isFile() && fault.delete()) failureBudget.set(1);
+            if (failureBudget.get() > 0) {
                 module.hook(Class.forName("android.app.ContextImpl").getDeclaredMethod("getPackageManager"))
                         .setId("meowscope:fixture-endpoint-setup-failure")
                         .setExceptionMode(io.github.libxposed.api.XposedInterface.ExceptionMode.PASSTHROUGH)
@@ -125,7 +146,8 @@ final class ModuleTestHooks {
                                             Thread.currentThread().getStackTrace())
                                     .anyMatch(frame -> frame.getClassName().equals(TargetEndpoint.class.getName())
                                             && frame.getMethodName().equals("<init>"));
-                            if (constructor && armed.compareAndSet(true, false)) {
+                            if (constructor && failureBudget.getAndUpdate(count -> Math.max(0, count - 1)) > 0) {
+                                injectedFailures.incrementAndGet();
                                 Log.w(
                                         "meowscope-lifecycle-probe",
                                         "FAULT_INJECTED endpoint constructor getPackageManager once");

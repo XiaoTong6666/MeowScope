@@ -144,7 +144,8 @@ public final class MeowScopeModule extends XposedModule {
     /** Publication and retirement share this monitor; no registration producer precedes publication. */
     private synchronized void initializeEndpoint(
             android.content.Context context, ProcessRuntime process, ClassLoader loader) {
-        if (retiring || endpoint != null || runtime != process || endpointRetryTask != null) return;
+        if (retiring || endpoint != null || runtime != process || endpointRetryTask != null || endpointAttempts >= 5)
+            return;
         TargetEndpoint candidate = null;
         endpointAttempts++;
         try (RuntimeScope.Internal ignored = RuntimeScope.internal()) {
@@ -191,6 +192,11 @@ public final class MeowScopeModule extends XposedModule {
                 android.util.Log.w(
                         "meowscope-connect",
                         "target_registration stage=endpoint_setup attempt=" + endpointAttempts + " retry=" + retry
+                                + " state=" + (retry ? "retry_pending" : "failed")
+                                + " reason="
+                                + (!retry && endpointAttempts >= 5
+                                        ? "attempt_limit"
+                                        : failure.getClass().getName())
                                 + " package=" + process.target.packageName(),
                         failure);
             } catch (Throwable ignoredLog) {
